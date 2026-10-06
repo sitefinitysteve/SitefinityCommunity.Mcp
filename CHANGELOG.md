@@ -2,6 +2,23 @@
 
 All notable changes to **SitefinityCommunity.Mcp** are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.9.0] — 2026-10-06
+
+Plugin security release. **Update both sides**: the MCP server (`npm install -g sitefinity-comm-mcp@latest`, then restart your MCP client) and the plugin. This release adds one new plugin file (`McpIpAccess.cs`), so install the plugin with `install-plugin.ps1` (then rebuild and recycle) rather than copying files by hand. The script registers the new file in the `.csproj`. Nothing changes for an existing install until an administrator fills in the new settings.
+
+### Added
+
+- **Optional IP restriction** (Sitefinity Admin > Advanced > McpSettings > **IP Restrictions**). This is an extra layer on top of the API key, and it is off by default.
+  - **Allowed IP Ranges** takes comma-separated addresses and CIDR ranges, IPv4 and IPv6 (`203.0.113.7, 10.0.0.0/8, 2001:db8::/32`). When it is set, any other address gets HTTP 403 before its API key is even compared, and it never touches the brute-force throttle. Leave it blank for no restriction.
+  - **Trusted Proxies** is for sites behind a reverse proxy, load balancer or CDN. `X-Forwarded-For` is read **only** when the direct connection comes from a listed proxy. The header is then walked right to left, skipping trusted hops, and the first untrusted address is the client. This is the same model as ASP.NET Core's forwarded-headers middleware. With Trusted Proxies blank, the header is ignored completely, because any caller can forge it. When trusted proxies are configured, the throttle also buckets by the resolved client.
+  - **It fails closed**, unlike the throttle. A non-blank value with nothing valid in it refuses every request. So do an unparsable client address, a forwarded chain that can't be resolved (a garbled hop, more than 20 hops, or only proxies listed), and any error while evaluating the settings. IPv4 must be four plain decimal octets: `10`, hex and octal spellings are rejected, because `IPAddress.TryParse` would silently read them as different addresses.
+  - **The denial is explained.** The 403 names the address the site saw, never the configured list. The audit log records it as `auth=ip-denied`, and appends `client={address}` to any line where a trusted proxy forwarded the request.
+- **The MCP server now recognizes an IP denial.** Before this release, any 403 from `/mcp/ping` was reported as "API key mismatch". An IP denial now produces its own message, which names the address the site saw and says where the setting lives. `sitefinity_check_status` reports it in place of a misleading plugin-version verdict. A denial is cached for 15 seconds rather than 5 minutes, so a corrected allowlist takes effect quickly.
+
+### Fixed
+
+- **Security elevation leaked past the read that needed it.** Several plugin handlers set `Provider.SuppressSecurityChecks = true` by hand and never reset it: dynamic type fields, module structure, the permissions reader (pages and content items), and the search-index scan. Because `GetManager()` returns a manager cached for the request, the elevation stayed on for everything after it. The handlers that did reset it switched it off unconditionally in `finally`, which breaks an outer caller that still needs it. Every site now uses Sitefinity's `ElevatedModeRegion`, which restores the *previous* state when it is disposed. A small `McpElevationScope` covers the handlers that read lazily loaded objects after a helper returns them.
+
 ## [3.8.2] — 2026-09-30
 
 Plugin fix release. **Update the plugin** (`install-plugin.ps1`, rebuild, recycle) — the fixes are in the plugin sources, and this release adds one new plugin file (`McpPermissionVisibility.cs`), so use `install-plugin.ps1` rather than copying files by hand so it gets registered in the `.csproj`.

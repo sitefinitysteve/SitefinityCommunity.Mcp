@@ -145,35 +145,57 @@ builder.Services
             }
         }
 
-        var result = await validator.ValidateAsync(targetEnvironment, cancellationToken);
-
-        if (result == ApiKeyValidationResult.InvalidKey)
+        // Tools that don't need a running Sitefinity, plus check_status (which has its own polling and is
+        // where an IP denial is explained) — they skip the readiness wait and the IP-denial refusal.
+        var localOnlyTools = new HashSet<string>(StringComparer.Ordinal)
         {
+            "sitefinity_list_environments",
+            "sitefinity_set_default_environment",
+            "sitefinity_check_status"
+        };
+
+        CallToolResult? DescribeRefusal(ApiKeyValidationResult outcome)
+        {
+            string? text = null;
+
+            if (outcome == ApiKeyValidationResult.InvalidKey)
+            {
+                text = "API key mismatch. The sitefinityApiKey in your sitefinity-mcp.json " +
+                       "does not match the API Key configured in Sitefinity. " +
+                       "Update the key in Sitefinity Admin > Settings > Advanced > McpSettings " +
+                       "to match your config file, or vice versa.";
+            }
+            else if (outcome == ApiKeyValidationResult.IpDenied && !localOnlyTools.Contains(context.Params.Name))
+            {
+                text = validator.GetDenialMessage(targetEnvironment)
+                    ?? "MCP access denied by the Sitefinity IP restriction (Admin > Advanced > McpSettings > IP Restrictions).";
+            }
+
+            if (text is null)
+            {
+                return null;
+            }
+
             return new CallToolResult
             {
-                Content = [new TextContentBlock
-                {
-                    Text = "API key mismatch. The sitefinityApiKey in your sitefinity-mcp.json " +
-                           "does not match the API Key configured in Sitefinity. " +
-                           "Update the key in Sitefinity Admin > Settings > Advanced > McpSettings " +
-                           "to match your config file, or vice versa."
-                }],
+                Content = [new TextContentBlock { Text = text }],
                 IsError = true
             };
+        }
+
+        var result = await validator.ValidateAsync(targetEnvironment, cancellationToken);
+
+        var refusal = DescribeRefusal(result);
+
+        if (refusal is not null)
+        {
+            return refusal;
         }
 
         if (result == ApiKeyValidationResult.Unreachable)
         {
             // Tools that don't need a running Sitefinity — skip waiting
-            var toolName = context.Params.Name;
-            var localOnlyTools = new HashSet<string>(StringComparer.Ordinal)
-            {
-                "sitefinity_list_environments",
-                "sitefinity_set_default_environment",
-                "sitefinity_check_status" // has its own polling logic
-            };
-
-            if (localOnlyTools.Contains(toolName))
+            if (localOnlyTools.Contains(context.Params.Name))
             {
                 return await InvokeWithBootstrapGuard();
             }
@@ -187,19 +209,11 @@ builder.Services
                 // Re-validate the API key now that Sitefinity is up
                 result = await validator.ValidateAsync(targetEnvironment, cancellationToken);
 
-                if (result == ApiKeyValidationResult.InvalidKey)
+                refusal = DescribeRefusal(result);
+
+                if (refusal is not null)
                 {
-                    return new CallToolResult
-                    {
-                        Content = [new TextContentBlock
-                        {
-                            Text = "API key mismatch. The sitefinityApiKey in your sitefinity-mcp.json " +
-                                   "does not match the API Key configured in Sitefinity. " +
-                                   "Update the key in Sitefinity Admin > Settings > Advanced > McpSettings " +
-                                   "to match your config file, or vice versa."
-                        }],
-                        IsError = true
-                    };
+                    return refusal;
                 }
 
                 // Ready + Valid — proceed normally, no warning needed

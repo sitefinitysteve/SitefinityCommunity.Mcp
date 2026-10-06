@@ -13,6 +13,7 @@ using System.Web.Script.Serialization;
 using System.Text.RegularExpressions;
 using Telerik.Sitefinity;
 using Telerik.Sitefinity.Abstractions;
+using Telerik.Sitefinity.Data;
 using Telerik.Sitefinity.DynamicModules.Builder;
 using Telerik.Sitefinity.DynamicModules.Builder.Model;
 using Telerik.Sitefinity.Modules.Pages;
@@ -204,10 +205,12 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
             var result = new List<McpDynamicFieldInfo>();
 
+            var elevation = new McpElevationScope();
+
             try
             {
                 var manager = ModuleBuilderManager.GetManager();
-                TrySetSuppressSecurityChecks(manager, true);
+                elevation.Elevate(manager);
 
                 var allTypes = manager.GetItems(typeof(DynamicModuleType), string.Empty, string.Empty, 0, 0)
                     .Cast<DynamicModuleType>().ToList();
@@ -250,6 +253,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             {
                 throw new HttpError(HttpStatusCode.InternalServerError, "Error reading type fields: " + ex.Message);
             }
+            finally
+            {
+                elevation.Dispose();
+            }
 
             return result;
         }
@@ -269,10 +276,12 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
             var response = new McpModuleStructureResponse { ModuleName = request.ModuleName };
 
+            var elevation = new McpElevationScope();
+
             try
             {
                 var manager = ModuleBuilderManager.GetManager();
-                TrySetSuppressSecurityChecks(manager, true);
+                elevation.Elevate(manager);
 
                 // Locate the module (match on Name or Title, case-insensitive)
                 var modules = manager.GetItems(typeof(DynamicModule), string.Empty, string.Empty, 0, 0)
@@ -385,6 +394,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             catch (Exception ex)
             {
                 throw new HttpError(HttpStatusCode.InternalServerError, "Error reading module structure: " + ex.Message);
+            }
+            finally
+            {
+                elevation.Dispose();
             }
 
             return response;
@@ -693,9 +706,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             try
             {
                 var pageManager = PageManager.GetManager();
-                pageManager.Provider.SuppressSecurityChecks = true;
-
-                try
+                using (new ElevatedModeRegion(pageManager))
                 {
                     var node = ResolvePageNode(pageManager, request.PageIdentifier, response.Warnings);
                     if (node == null)
@@ -813,10 +824,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                     }
 
                 }
-                finally
-                {
-                    pageManager.Provider.SuppressSecurityChecks = false;
-                }
             }
             catch (HttpError)
             {
@@ -859,9 +866,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             try
             {
                 var pageManager = PageManager.GetManager();
-                pageManager.Provider.SuppressSecurityChecks = true;
-
-                try
+                using (new ElevatedModeRegion(pageManager))
                 {
                     // Resolve the page using the same proven path as GetPageDetails
                     var node = ResolvePageNode(pageManager, request.PageIdentifier, response.Warnings);
@@ -919,10 +924,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                         ExtractSettingsProperties(control.Properties, response.SettingsProperties, 2000);
                     }
                 }
-                finally
-                {
-                    pageManager.Provider.SuppressSecurityChecks = false;
-                }
             }
             catch (HttpError)
             {
@@ -948,9 +949,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             try
             {
                 var pageManager = PageManager.GetManager();
-                pageManager.Provider.SuppressSecurityChecks = true;
-
-                try
+                using (new ElevatedModeRegion(pageManager))
                 {
                     var templates = pageManager.GetTemplates().ToList();
 
@@ -999,10 +998,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                         .OrderBy(t => t.Framework)
                         .ThenBy(t => t.Title)
                         .ToList();
-                }
-                finally
-                {
-                    pageManager.Provider.SuppressSecurityChecks = false;
                 }
             }
             catch (Exception ex)
@@ -1116,9 +1111,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             try
             {
                 var pageManager = PageManager.GetManager();
-                pageManager.Provider.SuppressSecurityChecks = true;
-
-                try
+                using (new ElevatedModeRegion(pageManager))
                 {
                     var node = ResolvePageNode(pageManager, request.PageIdentifier, response.Warnings);
                     if (node == null)
@@ -1256,10 +1249,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                             request.IncludeLayoutControls, response.Warnings);
                         response.Placeholders.Add(node2);
                     }
-                }
-                finally
-                {
-                    pageManager.Provider.SuppressSecurityChecks = false;
                 }
             }
             catch (HttpError)
@@ -1901,44 +1890,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             }
 
             return new List<DynamicModuleField>();
-        }
-
-        /// <summary>
-        /// Some managers expose Provider.SuppressSecurityChecks; set it defensively via reflection
-        /// so unauthenticated MCP context can read metadata.
-        /// </summary>
-        private static bool TrySetSuppressSecurityChecks(object manager, bool value)
-        {
-            try
-            {
-                var providerProp = manager.GetType().GetProperty("Provider",
-                    BindingFlags.Public | BindingFlags.Instance);
-                if (providerProp == null)
-                {
-                    return false;
-                }
-
-                var provider = providerProp.GetValue(manager, null);
-                if (provider == null)
-                {
-                    return false;
-                }
-
-                var suppressProp = provider.GetType().GetProperty("SuppressSecurityChecks",
-                    BindingFlags.Public | BindingFlags.Instance);
-                if (suppressProp == null || !suppressProp.CanWrite)
-                {
-                    return false;
-                }
-
-                suppressProp.SetValue(provider, value, null);
-                return true;
-            }
-            catch (Exception)
-            {
-            }
-
-            return false;
         }
 
         private static bool TryReadBoolProperty(object obj, string propertyName)

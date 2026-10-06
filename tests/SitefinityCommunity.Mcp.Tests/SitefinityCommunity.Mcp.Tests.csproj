@@ -24,6 +24,7 @@
   <ItemGroup>
     <!-- Plugin source with no Sitefinity dependencies, compiled in so its rules are unit-testable. -->
     <Compile Include="..\..\src\SitefinityCommunity.Mcp.SitefinityPlugin\McpPermissionVisibility.cs" Link="Plugin\McpPermissionVisibility.cs" />
+    <Compile Include="..\..\src\SitefinityCommunity.Mcp.SitefinityPlugin\McpIpAccess.cs" Link="Plugin\McpIpAccess.cs" />
   </ItemGroup>
 
   <ItemGroup>

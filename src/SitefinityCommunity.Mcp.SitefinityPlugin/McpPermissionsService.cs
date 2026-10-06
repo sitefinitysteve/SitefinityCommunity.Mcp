@@ -54,6 +54,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
             var response = new McpPermissionsResponse { Target = request.Identifier };
 
+            // Owned here, not by the resolvers: the secured object is lazily loaded while its permissions
+            // are analyzed, long after the resolver returns it.
+            var elevation = new McpElevationScope();
+
             try
             {
                 PageNode pageNode = null;
@@ -62,12 +66,12 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 if (!string.IsNullOrWhiteSpace(request.TypeFullName))
                 {
                     response.TargetKind = "content";
-                    securedObject = ResolveContentItem(request.Identifier, request.TypeFullName, response);
+                    securedObject = ResolveContentItem(request.Identifier, request.TypeFullName, response, elevation);
                 }
                 else
                 {
                     response.TargetKind = "page";
-                    pageNode = ResolvePageNode(request.Identifier, response);
+                    pageNode = ResolvePageNode(request.Identifier, response, elevation);
                     securedObject = pageNode;
                 }
 
@@ -107,6 +111,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             catch (Exception ex)
             {
                 throw new HttpError(HttpStatusCode.InternalServerError, "Error reading permissions: " + ex.Message);
+            }
+            finally
+            {
+                elevation.Dispose();
             }
 
             return response;
@@ -501,10 +509,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
         // ── Object resolution ────────────────────────────────────────
 
-        private PageNode ResolvePageNode(string identifier, McpPermissionsResponse response)
+        private PageNode ResolvePageNode(string identifier, McpPermissionsResponse response, McpElevationScope elevation)
         {
             var pageManager = PageManager.GetManager();
-            pageManager.Provider.SuppressSecurityChecks = true;
+            elevation.Elevate(pageManager);
 
             Guid guid;
             if (Guid.TryParse(identifier, out guid))
@@ -566,7 +574,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             return null;
         }
 
-        private object ResolveContentItem(string identifier, string typeFullName, McpPermissionsResponse response)
+        private object ResolveContentItem(string identifier, string typeFullName, McpPermissionsResponse response, McpElevationScope elevation)
         {
             Guid guid;
             if (!Guid.TryParse(identifier, out guid))
@@ -588,7 +596,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 if (typeof(Telerik.Sitefinity.DynamicModules.Model.DynamicContent).IsAssignableFrom(type))
                 {
                     var dmm = Telerik.Sitefinity.DynamicModules.DynamicModuleManager.GetManager();
-                    TrySuppressSecurity(dmm);
+                    elevation.Elevate(dmm);
                     var getDataItem = dmm.GetType().GetMethod("GetDataItem", new[] { typeof(Type), typeof(Guid) });
                     if (getDataItem != null)
                     {
@@ -611,7 +619,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 var manager = GetMappedManagerFor(type);
                 if (manager != null)
                 {
-                    TrySuppressSecurity(manager);
+                    elevation.Elevate(manager);
                     var getItem = manager.GetType().GetMethod("GetItem", new[] { typeof(Type), typeof(Guid) });
                     if (getItem != null)
                     {
@@ -732,22 +740,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             catch (Exception) { /* fall through */ }
 
             return null;
-        }
-
-        private static void TrySuppressSecurity(object manager)
-        {
-            try
-            {
-                var providerProp = manager.GetType().GetProperty("Provider");
-                var provider = providerProp != null ? providerProp.GetValue(manager, null) : null;
-                var suppress = provider != null ? provider.GetType().GetProperty("SuppressSecurityChecks") : null;
-
-                if (suppress != null && suppress.CanWrite)
-                {
-                    suppress.SetValue(provider, true, null);
-                }
-            }
-            catch (Exception) { /* best-effort */ }
         }
 
         /// <summary>Flattened description of one configured security action (name + type + bit value).</summary>

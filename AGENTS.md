@@ -118,6 +118,7 @@ SitefinityCommunity.Mcp/
         ├── McpWhereUsedService.cs     ← ServiceStack service handler (reverse lookup)
         ├── McpPermissionsService.cs   ← ServiceStack service handler (effective permissions)
         ├── McpPermissionVisibility.cs ← Pure audience-visibility rules (no Sitefinity refs; linked into the test project)
+        ├── McpIpAccess.cs             ← Optional IP allowlist + trusted-proxy X-Forwarded-For resolution (no Sitefinity refs; linked into the test project)
         ├── McpSystemLogService.cs     ← ServiceStack service handler (incident window / candidate discovery / cross-source search: SF + IIS + Event Log + HTTPERR)
         ├── McpTasksService.cs         ← ServiceStack service handlers (scheduler status: running + failed tasks; search index inventory)
         ├── McpMaintenanceService.cs   ← ServiceStack service handlers (clear cache / recycle; WRITE, gated)
@@ -329,7 +330,7 @@ Two-layer enforcement ensures MCP endpoints can be fully disabled:
 - **Fail open, never closed.** Every throttle call site (`SafeIsFrozen` / `SafeRecordFailure` / `SafeReset` / `Prune` / `TryAddRetryAfter`) swallows its own exceptions. A bug in the throttle degrades to "no throttling" and a plain 401 — it must never turn an auth failure into a 500.
 - **Bounded memory.** Capped at 10,000 tracked IPs; on overflow `Prune` drops expired entries first, then the least recently seen, and never evicts a currently frozen entry. One thread prunes at a time (`Monitor.TryEnter`); others skip.
 - **Constant-time key comparison.** `ConstantTimeEquals` walks the full length of *both* byte arrays and accumulates inequality (seeded with the length difference) rather than returning at the first mismatch, so response timing does not leak a prefix. Hand-rolled because .NET Framework 4.8 has no `CryptographicOperations.FixedTimeEquals`.
-- **X-Forwarded-For is deliberately ignored.** The key is the direct connection address (`HttpContext.Current.Request.UserHostAddress`), because ServiceStack's `IRequest.RemoteIp` consults `X-Forwarded-For` — and an attacker-controlled header would let one client evade the throttle by rotating a value. Behind a reverse proxy this means all traffic shares one bucket; the valid-key-always-wins rule is what keeps that safe.
+- **X-Forwarded-For is ignored unless the peer is a Trusted Proxy.** The key is the direct connection address (`HttpContext.Current.Request.UserHostAddress`), because ServiceStack's `IRequest.RemoteIp` consults `X-Forwarded-For` — and an attacker-controlled header would let one client evade the throttle by rotating a value. The single exception is `IpRestrictions.TrustedProxies` (see **Optional IP restriction** below): when the direct peer is a listed proxy, the throttle keys on the client `McpIpAccess` resolves. With no trusted proxies, all proxied traffic shares one bucket; the valid-key-always-wins rule is what keeps that safe.
 - **Off-by-one to expect when testing:** the freeze is checked *before* the failure is recorded, so attempts 1–10 return 401 (the 10th trips the freeze) and attempt **11** is the first 429.
 - Not unit-testable in `tests/` — it is plugin-side .NET 4.8 code. It was verified with an offline reflection harness (threshold, freeze, reset, per-IP isolation, 32-thread concurrency, memory cap) plus a live curl test.
 
@@ -338,7 +339,7 @@ Two-layer enforcement ensures MCP endpoints can be fully disabled:
 Every request through the `[McpApiKey]` choke point — accepted or rejected — appends one line to `App_Data\Sitefinity\Logs\McpAudit.log`:
 
 ```
-{utcIso}Z | ip={directIp} | xff={X-Forwarded-For or -} | {METHOD} {path} | {redactedQuery} | auth={valid|invalid-key|missing-key|throttled|disabled}
+{utcIso}Z | ip={directIp} | xff={X-Forwarded-For or -} | {METHOD} {path} | {redactedQuery} | auth={valid|invalid-key|missing-key|throttled|disabled|ip-denied}[ client={resolvedIp}]
 ```
 
 - **Requests only, never results.** The audit answers "who called what from where", not "what came back".
@@ -349,7 +350,18 @@ Every request through the `[McpApiKey]` choke point — accepted or rejected —
 - **Rolling + fail-open.** Rolls at 10 MB to `McpAudit.1.log` … `McpAudit.3.log` (oldest deleted). Writes go through a small lock and an append-only `FileStream` with `FileShare.ReadWrite`. The entire path swallows its exceptions — a locked file, a full disk or an unmapped path degrades to no auditing and never affects the request. If `MapPath` fails or the Logs folder is missing, auditing is skipped (Sitefinity owns that folder; it is never created here).
 - **The audit trail is itself MCP-inspectable** — deliberately placed in the standard Sitefinity Logs folder, so `sitefinity_read_log_file("McpAudit.log")` and `sitefinity_search_logs` read it like any other log.
 
-**Important for new plugin services:** Always apply `[McpApiKey]` at the class level on any new ServiceStack service. This ensures the `Enabled` and key checks are enforced automatically on all endpoints in that service.
+**Optional IP restriction (`McpConfig.IpRestrictions`, off by default):**
+
+- **Order:** `Enabled` → blank-config-key → **IP restriction** → key/throttle. A refused address never reaches the key comparison and never touches the throttle. It also applies to `/mcp/ping`, which is not capability-gated but is still behind `[McpApiKey]`.
+- **`AllowedIpRanges`** — blank = off. Addresses + CIDR, IPv4/IPv6, IPv4-mapped IPv6 normalized. **`TrustedProxies`** — `X-Forwarded-For` is honored only when the direct peer is in it, walked right-to-left skipping trusted hops (ASP.NET Core `KnownProxies`/`KnownNetworks` model), capped at 20 hops. A missing header means a direct connection.
+- **Fails CLOSED — the opposite of the throttle and the capability toggles, deliberately.** The admin explicitly asked for a restriction, and a restriction that silently stops applying is the failure nobody sees. Each of these refuses the request: a non-blank value with no valid entries (separator-only included), an unparsable client, an unresolved forwarded chain (garbled hop, hop limit, only proxies listed — judging the proxy would admit everyone behind it), and any exception while evaluating.
+- **Strict parsing.** `McpIpAccess.TryParseStrict` requires four decimal IPv4 octets with no leading zeros. `IPAddress.TryParse` alone accepts `10` (0.0.0.10), hex and octal, which silently mean a different address. Never relax this.
+- **403 body** `{ Denied: "ip", ClientIp, Reason }`, error code `IpNotAllowed`. It echoes the caller's own address, never the configured list. The MCP server maps it to `ApiKeyValidationResult.IpDenied` (cached 15s) and a dedicated message (`HttpResponseMessageExtensions.ReadIpDeniedMessageAsync`), not "API key mismatch".
+- **Pure logic, unit-tested.** `McpIpAccess.cs` has no Sitefinity references and is linked into the test project (`IpAccessTests`), like `McpPermissionVisibility.cs`.
+
+**Security elevation — never set `SuppressSecurityChecks` by hand.** An MCP request carries no Sitefinity identity, so reads run elevated. Use `using (new ElevatedModeRegion(manager)) { … }` for a typed manager, or `McpElevationScope` (in `McpServicePlugin.cs`) when a helper resolves an object the handler keeps reading. `ElevatedModeRegion` restores the provider's **previous** value on dispose (verified by decompile on 15.4). Hand-setting the flag leaks, because `GetManager()` returns a request-cached manager, and a hand-written `finally { … = false; }` turns it off underneath an outer caller that still needs it. **The scope belongs to the handler, not the resolver:** page nodes and content items are lazily loaded after the resolver returns them.
+
+**Important for new plugin services:** Always apply `[McpApiKey]` at the class level on any new ServiceStack service. This ensures the `Enabled`, IP-restriction and key checks are enforced automatically on all endpoints in that service.
 
 ### Plugin Source Files (Not a NuGet Package)
 

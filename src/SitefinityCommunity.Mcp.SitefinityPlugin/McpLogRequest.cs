@@ -168,6 +168,23 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         public string Reason { get; set; }
     }
 
+    /// <summary>
+    /// Body returned with HTTP 403 (error code <c>IpNotAllowed</c>) when the optional IP restriction
+    /// refuses a caller. Echoes the caller's own address — the thing they need to fix it — but never the
+    /// configured ranges.
+    /// </summary>
+    public class McpIpDeniedResponse
+    {
+        /// <summary>Always <c>ip</c>.</summary>
+        public string Denied { get; set; }
+
+        /// <summary>The address the decision was made on.</summary>
+        public string ClientIp { get; set; }
+
+        /// <summary>Human-readable explanation pointing at the admin screen.</summary>
+        public string Reason { get; set; }
+    }
+
 
     public class McpLogFileInfo
     {

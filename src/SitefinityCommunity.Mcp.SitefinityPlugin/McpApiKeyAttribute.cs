@@ -29,6 +29,12 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
     /// A correct key always wins — it unfreezes and resets the counter — so a flood of bad
     /// requests from a shared egress IP can never lock out the legitimate MCP server.
     /// </para>
+    /// <para>
+    /// Before any of that, the optional IP restriction (McpSettings &gt; IP Restrictions) refuses callers
+    /// outside Allowed IP Ranges with HTTP 403. "Client IP" everywhere here is the direct connection
+    /// address, except when that connection comes from a configured Trusted Proxy — only then is the
+    /// client read from X-Forwarded-For, for both the allowlist and the throttle.
+    /// </para>
     /// </summary>
     public class McpApiKeyAttribute : ServiceStack.RequestFilterAttribute
     {
@@ -60,7 +66,8 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
             if (!config.Enabled)
             {
-                SafeAudit(config, req, GetClientIp(req), "disabled", null);
+                var disabledIp = GetClientIp(req);
+                SafeAudit(config, req, disabledIp, disabledIp, "disabled", null);
                 throw new UnauthorizedAccessException("MCP endpoints are disabled.");
             }
 
@@ -70,7 +77,27 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             }
 
             var apiKey = req.Headers["X-MCP-API-Key"];
-            var clientIp = GetClientIp(req);
+            var directIp = GetClientIp(req);
+
+            // Optional IP restriction, before the key: an address outside the allowlist never reaches the
+            // key comparison and never touches the throttle. Fails CLOSED when configured (see McpIpAccess).
+            var access = EvaluateIpAccess(config, directIp, req);
+            var clientIp = string.IsNullOrWhiteSpace(access.ClientIp) ? directIp : access.ClientIp;
+
+            if (!access.Allowed)
+            {
+                SafeAudit(config, req, directIp, clientIp, "ip-denied", null);
+
+                var body = new McpIpDeniedResponse
+                {
+                    Denied = "ip",
+                    ClientIp = clientIp,
+                    Reason = access.Reason + " " + IpDeniedHint,
+                };
+
+                throw new HttpError(body, HttpStatusCode.Forbidden, "IpNotAllowed",
+                    "MCP access denied for address " + clientIp + ". " + access.Reason + " " + IpDeniedHint);
+            }
 
             // Evaluate the key FIRST, even for a frozen IP: a correct key unfreezes and resets, so a
             // deliberate flood against the MCP server's own address cannot lock the real client out.
@@ -80,7 +107,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             if (keyIsValid)
             {
                 SafeReset(clientIp);
-                SafeAudit(config, req, clientIp, "valid", null);
+                SafeAudit(config, req, directIp, clientIp, "valid", null);
                 return;
             }
 
@@ -93,14 +120,14 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
             if (frozen)
             {
-                SafeAudit(config, req, clientIp, "throttled", null);
+                SafeAudit(config, req, directIp, clientIp, "throttled", null);
                 TryAddRetryAfter(res, retryAfterSeconds);
 
                 throw new HttpError((HttpStatusCode)429,
                     "too many failed authentication attempts; retry later");
             }
 
-            SafeAudit(config, req, clientIp, string.IsNullOrWhiteSpace(apiKey) ? "missing-key" : "invalid-key", apiKey);
+            SafeAudit(config, req, directIp, clientIp, string.IsNullOrWhiteSpace(apiKey) ? "missing-key" : "invalid-key", apiKey);
 
             throw new UnauthorizedAccessException("Invalid or missing MCP API key.");
         }
@@ -139,6 +166,59 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             }
 
             return diff == 0;
+        }
+
+        // ── IP restriction ───────────────────────────────────────────
+
+        /// <summary>Appended to every IP denial so the operator knows where the setting lives.</summary>
+        private const string IpDeniedHint =
+            "Configured in Sitefinity Admin > Advanced > McpSettings > IP Restrictions.";
+
+        /// <summary>
+        /// Applies the optional IP restriction. Blank Allowed IP Ranges admits everyone; the client address
+        /// is the direct connection unless that is a configured trusted proxy. Unlike the throttle this
+        /// fails CLOSED: if the settings cannot be read or evaluated, the request is refused, because a
+        /// restriction that silently stops applying is the failure an administrator cannot see.
+        /// </summary>
+        /// <param name="config">Current MCP configuration.</param>
+        /// <param name="directIp">Direct connection address.</param>
+        /// <param name="req">Current request.</param>
+        private static McpIpAccessResult EvaluateIpAccess(McpConfig config, string directIp, IRequest req)
+        {
+            try
+            {
+                var restrictions = config.IpRestrictions;
+                var allowed = restrictions == null ? null : restrictions.AllowedIpRanges;
+                var trusted = restrictions == null ? null : restrictions.TrustedProxies;
+
+                return McpIpAccess.Evaluate(allowed, trusted, directIp, GetRawForwardedFor(req));
+            }
+            catch (Exception)
+            {
+                return new McpIpAccessResult
+                {
+                    Allowed = false,
+                    ClientIp = directIp,
+                    Reason = "The IP restriction settings could not be evaluated, so the request was refused.",
+                };
+            }
+        }
+
+        /// <summary>
+        /// Raw <c>X-Forwarded-For</c>, untruncated and unredacted, for the trusted-proxy walk only. It is
+        /// consulted solely when the direct connection is a configured trusted proxy.
+        /// </summary>
+        /// <param name="req">Current request.</param>
+        private static string GetRawForwardedFor(IRequest req)
+        {
+            var context = HttpContext.Current;
+
+            if (context != null && context.Request != null)
+            {
+                return context.Request.Headers["X-Forwarded-For"];
+            }
+
+            return req != null && req.Headers != null ? req.Headers["X-Forwarded-For"] : null;
         }
 
         // ── Throttle plumbing (never throws) ─────────────────────────
@@ -398,14 +478,18 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         /// </summary>
         /// <param name="config">Current MCP configuration.</param>
         /// <param name="req">Current request.</param>
-        /// <param name="clientIp">Direct connection address of the caller.</param>
-        /// <param name="outcome">One of valid, invalid-key, missing-key, throttled, disabled.</param>
+        /// <param name="directIp">Direct connection address of the caller.</param>
+        /// <param name="clientIp">
+        /// Effective client address. Differs from <paramref name="directIp"/> only when the connection came
+        /// from a configured trusted proxy; it is then appended to the line as <c>client={address}</c>.
+        /// </param>
+        /// <param name="outcome">One of valid, invalid-key, missing-key, throttled, disabled, ip-denied.</param>
         /// <param name="presentedKey">
         /// The rejected key, used ONLY to derive the non-reversible fingerprint on an
         /// <c>invalid-key</c> line. Pass <c>null</c> for every other outcome — a VALID key is never
         /// fingerprinted, logged, or hinted at in any form.
         /// </param>
-        private static void SafeAudit(McpConfig config, IRequest req, string clientIp, string outcome, string presentedKey)
+        private static void SafeAudit(McpConfig config, IRequest req, string directIp, string clientIp, string outcome, string presentedKey)
         {
             try
             {
@@ -433,11 +517,11 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 }
 
                 var line = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
-                    + "Z | ip=" + Sanitize(clientIp)
+                    + "Z | ip=" + Sanitize(directIp)
                     + " | xff=" + Sanitize(GetForwardedFor(req))
                     + " | " + Sanitize(method) + " " + Sanitize(pathInfo)
                     + " | " + Sanitize(RedactQueryString(query))
-                    + " | auth=" + outcome + DescribeAttemptedKey(outcome, presentedKey);
+                    + " | auth=" + outcome + DescribeClient(directIp, clientIp) + DescribeAttemptedKey(outcome, presentedKey);
 
                 lock (AuditLock)
                 {
@@ -525,6 +609,22 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             {
                 // Could not roll (file locked, permissions) — keep appending to the current file.
             }
+        }
+
+        /// <summary>
+        /// <c> client={address}</c> when a trusted proxy forwarded the request, so the line records whose
+        /// address the allowlist and throttle actually judged; empty when that is the direct address.
+        /// </summary>
+        /// <param name="directIp">Direct connection address.</param>
+        /// <param name="clientIp">Effective client address.</param>
+        private static string DescribeClient(string directIp, string clientIp)
+        {
+            if (string.IsNullOrWhiteSpace(clientIp) || string.Equals(directIp, clientIp, StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Empty;
+            }
+
+            return " client=" + Sanitize(clientIp);
         }
 
         /// <summary>

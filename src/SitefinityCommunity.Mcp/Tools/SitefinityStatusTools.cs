@@ -74,6 +74,18 @@ public sealed class SitefinityStatusTools
     {
         try
         {
+            var access = await this._apiKeyValidation.ValidateAsync(environment, ct);
+
+            if (access == ApiKeyValidationResult.IpDenied)
+            {
+                // No version to compare: the plugin refused the ping before answering it. Saying "plugin
+                // predates version reporting" here would send the operator after the wrong problem.
+                sb.AppendLine($"MCP server version: {PluginVersionAdvisor.ServerVersion}");
+                sb.AppendLine("MCP access:  DENIED by the site's IP restriction.");
+                sb.AppendLine(this._apiKeyValidation.GetDenialMessage(environment) ?? string.Empty);
+                return;
+            }
+
             var pluginVersion = await this._apiKeyValidation.GetPluginVersionAsync(environment, ct);
 
             sb.AppendLine($"MCP server version: {PluginVersionAdvisor.ServerVersion}");

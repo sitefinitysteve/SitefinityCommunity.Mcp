@@ -40,6 +40,7 @@ It's open source and community-driven — contributions, ideas, and feedback are
 - **API Key Validation** — Proactive key matching between MCP server and Sitefinity plugin, compared in constant time
 - **Secret Redaction** — Everything returned to the LLM is scrubbed by mirrored deny-list + token-pattern redactors on both sides — unconditional, in every environment, with no opt-out
 - **Brute-Force Throttle** — 10 failed auth attempts from an IP inside 5 minutes freezes it for 15 (HTTP 429); a valid key always unfreezes, so the real server can never be locked out
+- **Optional IP Restriction** — Limit MCP access to listed addresses / CIDR ranges on top of the API key, with trusted-proxy support for sites behind a load balancer or CDN; off until you fill it in
 - **Request Audit Log** — Every MCP request (accepted or rejected) lands in `McpAudit.log` with both IP perspectives, redacted query, and fingerprints of rejected keys — never valid-key material; the trail is itself readable through the log tools
 
 ## Installation
@@ -481,11 +482,28 @@ This covers log tools, page/widget properties, form submissions, `list_content`,
 - Sitefinity startup (`McpInit.Register`) — plugin won't register endpoints
 - Sitefinity request filter (`McpApiKeyAttribute`) — requests blocked at runtime
 
-**Brute-force throttle** — Ten failed authentication attempts from one IP inside a five-minute window freeze that IP for fifteen minutes, answered with HTTP 429 and a `Retry-After` header. Missing keys count as failures (they're probes). A **correct key always wins**: it is checked before the freeze is enforced, so it unfreezes the IP and resets the counter — nobody can lock out your MCP server by spraying bad keys from the same egress address. The bucket is the direct connection IP; `X-Forwarded-For` is deliberately ignored, since trusting it would let one client evade the throttle by rotating a header. The whole path fails open — a throttle bug degrades to a plain 401, never a 500.
+**Brute-force throttle** — Ten failed authentication attempts from one IP inside a five-minute window freeze that IP for fifteen minutes, answered with HTTP 429 and a `Retry-After` header. Missing keys count as failures (they're probes). A **correct key always wins**: it is checked before the freeze is enforced, so it unfreezes the IP and resets the counter — nobody can lock out your MCP server by spraying bad keys from the same egress address. The bucket is the direct connection IP. `X-Forwarded-For` is ignored, since trusting it would let one client evade the throttle by rotating a header, unless the request arrives from one of your configured **Trusted Proxies** (see IP Restrictions below). The whole path fails open — a throttle bug degrades to a plain 401, never a 500.
 
 **Constant-time key comparison** — The presented key is compared to the configured one over the full length of both, accumulating inequality instead of returning at the first mismatch, so response timing can't be used to recover the key a character at a time.
 
 In fairness: a key from `generate-key` is 256 bits of `RandomNumberGenerator` output, so it is not realistically brute-forcible over HTTP with or without these measures. They exist for the cases that actually happen — a short or hand-typed key, a key reused from somewhere else, credential-stuffing noise — and to keep an unauthenticated endpoint from being a free oracle.
+
+### IP Restrictions (optional)
+
+<a id="ip-restrictions"></a>
+
+An extra layer on top of the API key, **off by default**. In Sitefinity Admin > Advanced > McpSettings > **IP Restrictions**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Allowed IP Ranges** | blank (no restriction) | Comma-separated addresses and CIDR ranges, IPv4 or IPv6, e.g. `203.0.113.7, 10.0.0.0/8, 2001:db8::/32`. Any other caller gets HTTP 403 **before** its key is checked. |
+| **Trusted Proxies** | blank | Only needed behind a reverse proxy, load balancer or CDN. List **your** proxies' addresses / ranges; the client is then read from `X-Forwarded-For`. |
+
+**Behind a proxy.** Without Trusted Proxies, the site only ever sees the proxy's address. You would have to allow the proxy, which allows everyone behind it. With the proxies listed, `X-Forwarded-For` is honored **only** for requests whose direct connection comes from one of them. The header is walked from the right, skipping trusted hops, and the first untrusted address is the client. A caller can prepend whatever it likes to the header, but it can't forge the entries your proxy appended, which is why the walk starts from the right. This is the same model as ASP.NET Core's forwarded-headers middleware. For Cloudflare or Front Door, use the provider's published egress ranges.
+
+**Fails closed, deliberately.** If you set the value but nothing in it parses, every request is refused rather than silently allowed. The same applies to a client address that can't be parsed, or a forwarded chain that can't be resolved (garbled, more than 20 hops, or only proxies). IPv4 must be written as four normal decimal octets. `10`, hex and octal forms are rejected because they would quietly mean a different address.
+
+**When it blocks you**, the MCP tools say so, naming the address the site saw. The configured list is never returned. `sitefinity_check_status` shows the same thing, so the fix is usually "add that address to Allowed IP Ranges". The audit log records these requests as `auth=ip-denied`.
 
 ### Request Audit Log
 
@@ -498,6 +516,7 @@ Every MCP request — accepted **or** rejected — appends one line to `App_Data
 2026-08-28T20:41:09Z | ip=198.51.100.4 | xff=- | GET /mcp/logs | | auth=invalid-key attempted: len=25 prefix=PROD-K sha256=e6d28673f272
 2026-08-28T20:41:11Z | ip=198.51.100.4 | xff=- | GET /mcp/config | | auth=missing-key
 2026-08-28T20:43:22Z | ip=198.51.100.4 | xff=- | GET /mcp/logs | | auth=throttled
+2026-08-28T20:44:02Z | ip=10.0.0.4 | xff=198.51.100.4 | GET /mcp/ping | | auth=ip-denied client=198.51.100.4
 ```
 
 **Requests only — never results.** It answers "who called what, from where, and did they get in", not "what data came back".

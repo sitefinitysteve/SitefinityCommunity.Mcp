@@ -73,16 +73,14 @@ public static class HttpResponseMessageExtensions
             return;
         }
 
-        CapabilityDisabledBody? body = null;
+        var body = await ReadForbiddenBodyAsync(response, ct);
 
-        try
+        // The IP restriction can be switched on mid-session, after the ping cached "valid".
+        var ipDenial = BuildIpDeniedMessage(body);
+
+        if (ipDenial is not null)
         {
-            body = await response.Content.ReadFromJsonAsync<CapabilityDisabledBody>(
-                SitefinityJsonOptions.Default, ct);
-        }
-        catch (Exception)
-        {
-            // Not a capability-disabled body — fall through and let the normal status handling run.
+            throw new SitefinityCapabilityDisabledException(IpRestrictionCapability, ipDenial);
         }
 
         var capability = body?.Disabled;
@@ -105,5 +103,72 @@ public static class HttpResponseMessageExtensions
         throw new SitefinityCapabilityDisabledException(
             capability,
             CapabilityGate.BuildDisabledMessage(capability));
+    }
+
+    /// <summary>
+    /// Capability name reported on a <see cref="SitefinityCapabilityDisabledException"/> raised by the
+    /// plugin's IP restriction. Not a roster entry — the restriction gates who may call, not a tool group.
+    /// </summary>
+    public const string IpRestrictionCapability = "IpRestriction";
+
+    /// <summary>
+    /// When the response is the plugin's IP-restriction 403, returns an actionable message naming the
+    /// address the plugin saw; otherwise <c>null</c>. Never throws.
+    /// </summary>
+    /// <param name="response">Response from a Sitefinity MCP endpoint.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static async Task<string?> ReadIpDeniedMessageAsync(
+        this HttpResponseMessage response, CancellationToken ct = default)
+    {
+        if (response.StatusCode != System.Net.HttpStatusCode.Forbidden || response.IsHtmlResponse())
+        {
+            return null;
+        }
+
+        return BuildIpDeniedMessage(await ReadForbiddenBodyAsync(response, ct));
+    }
+
+    private static async Task<CapabilityDisabledBody?> ReadForbiddenBodyAsync(
+        HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            return await response.Content.ReadFromJsonAsync<CapabilityDisabledBody>(SitefinityJsonOptions.Default, ct);
+        }
+        catch (Exception)
+        {
+            // Not a structured 403 body — the caller falls back to normal status handling.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Builds the user-facing message for an IP-restriction 403, or returns <c>null</c> for any other body.
+    /// </summary>
+    /// <param name="body">Parsed 403 body, or null.</param>
+    internal static string? BuildIpDeniedMessage(CapabilityDisabledBody? body)
+    {
+        if (body is null)
+        {
+            return null;
+        }
+
+        var isIpDenial = string.Equals(body.Denied, "ip", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(body.ResponseStatus?.ErrorCode, "IpNotAllowed", StringComparison.OrdinalIgnoreCase);
+
+        if (!isIpDenial)
+        {
+            return null;
+        }
+
+        // ServiceStack may serialize the raw DTO or wrap it in ResponseStatus (seen live on 15.4).
+        var detail = !string.IsNullOrWhiteSpace(body.ResponseStatus?.Message)
+            ? body.ResponseStatus!.Message!
+            : $"Address seen by the site: {body.ClientIp ?? "unknown"}. {body.Reason}".Trim();
+
+        return "MCP access denied by the Sitefinity IP restriction. " + detail + " " +
+               "To fix: add this machine's public address (or its range) to Sitefinity Admin > Advanced > " +
+               "McpSettings > IP Restrictions > Allowed IP Ranges. If the site sits behind a reverse proxy, " +
+               "load balancer or CDN, also list that proxy in Trusted Proxies so the real client address is used.";
     }
 }

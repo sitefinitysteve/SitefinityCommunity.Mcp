@@ -54,6 +54,13 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             set { this["AuditRequests"] = value; }
         }
 
+        [ObjectInfo(Title = "IP Restrictions", Description = "Optional. Limit MCP requests to listed IP addresses or ranges, as an extra layer on top of the API key. Off while Allowed IP Ranges is blank.")]
+        [ConfigurationProperty("IpRestrictions")]
+        public McpIpRestrictionsElement IpRestrictions
+        {
+            get { return (McpIpRestrictionsElement)this["IpRestrictions"]; }
+        }
+
         // ── Per-capability toggles ───────────────────────────────────
         // Each capability is a nested config element rendered as an expandable node in
         // Admin &gt; Advanced &gt; McpSettings. Every one defaults to Enabled, so upgrading
@@ -376,6 +383,40 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         {
             get { return (string)this["IisLogPath"]; }
             set { this["IisLogPath"] = value; }
+        }
+    }
+
+    /// <summary>
+    /// Optional IP restriction, checked before the API key on every MCP request (including
+    /// <c>/mcp/ping</c>). Not a capability: it gates who may call at all, so it is not in the ping
+    /// roster. Off while <see cref="AllowedIpRanges"/> is blank. Matching rules live in
+    /// <c>McpIpAccess</c>, which has no Sitefinity dependencies so it can be unit-tested.
+    /// </summary>
+    public class McpIpRestrictionsElement : ConfigElement
+    {
+        /// <summary>
+        /// Creates the element. Sitefinity's configuration engine supplies the parent element.
+        /// </summary>
+        /// <param name="parent">Owning configuration element.</param>
+        public McpIpRestrictionsElement(ConfigElement parent)
+            : base(parent)
+        {
+        }
+
+        [ObjectInfo(Title = "Allowed IP Ranges", Description = "Optional. Comma-separated IP addresses and CIDR ranges allowed to call MCP endpoints, e.g. 203.0.113.7, 10.0.0.0/8, 2001:db8::/32. Leave BLANK for no restriction (the default). When set, any other address gets HTTP 403 before its API key is even checked. If the value is set but nothing in it parses, every request is refused rather than allowed.")]
+        [ConfigurationProperty("AllowedIpRanges", DefaultValue = "")]
+        public string AllowedIpRanges
+        {
+            get { return (string)this["AllowedIpRanges"]; }
+            set { this["AllowedIpRanges"] = value; }
+        }
+
+        [ObjectInfo(Title = "Trusted Proxies", Description = "Optional. Only needed when the site sits behind a reverse proxy, load balancer or CDN (Azure Front Door, Application Gateway, Cloudflare, nginx). Comma-separated addresses / CIDR ranges of YOUR proxies. When a request arrives directly from one of them, the client address is read from X-Forwarded-For (right to left, skipping trusted hops). Leave BLANK and X-Forwarded-For is ignored entirely, because any caller can forge it. Also used by the brute-force throttle.")]
+        [ConfigurationProperty("TrustedProxies", DefaultValue = "")]
+        public string TrustedProxies
+        {
+            get { return (string)this["TrustedProxies"]; }
+            set { this["TrustedProxies"] = value; }
         }
     }
 

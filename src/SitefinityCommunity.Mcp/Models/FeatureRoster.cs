@@ -90,7 +90,8 @@ public sealed class IncidentFeatures
 }
 
 /// <summary>
-/// Body the plugin returns with HTTP 403 when a capability has been switched off.
+/// Body the plugin returns with HTTP 403 when a capability has been switched off, or when its optional
+/// IP restriction refuses the caller.
 /// </summary>
 public sealed class CapabilityDisabledBody
 {
@@ -99,6 +100,15 @@ public sealed class CapabilityDisabledBody
 
     /// <summary>Human-readable explanation pointing at the admin screen.</summary>
     public string? Reason { get; set; }
+
+    /// <summary>
+    /// <c>ip</c> when the 403 came from the plugin's optional IP restriction rather than a capability
+    /// toggle (error code <c>IpNotAllowed</c>).
+    /// </summary>
+    public string? Denied { get; set; }
+
+    /// <summary>On an IP denial, the caller address the plugin judged.</summary>
+    public string? ClientIp { get; set; }
 
     /// <summary>
     /// ServiceStack error envelope. Depending on the host's ServiceStack configuration the 403 body

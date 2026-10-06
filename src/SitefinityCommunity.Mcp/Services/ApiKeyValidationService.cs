@@ -20,7 +20,14 @@ public enum ApiKeyValidationResult
     InvalidKey,
 
     /// <summary>Sitefinity could not be reached, is still bootstrapping, or returned an unexpected response.</summary>
-    Unreachable
+    Unreachable,
+
+    /// <summary>
+    /// The plugin's optional IP restriction refused this machine's address (HTTP 403, error code
+    /// <c>IpNotAllowed</c>). The key was never checked. <see cref="IApiKeyValidationService.GetDenialMessage"/>
+    /// carries the plugin's explanation, including the address it saw.
+    /// </summary>
+    IpDenied
 }
 
 /// <summary>
@@ -54,19 +61,26 @@ public interface IApiKeyValidationService
     /// and the previously cached "Valid" result is stale.
     /// </summary>
     void InvalidateCache(string? environmentName = null);
+
+    /// <summary>
+    /// The plugin's explanation from the last ping when it returned <see cref="ApiKeyValidationResult.IpDenied"/>,
+    /// or <c>null</c>. Read from the cache only — call <see cref="ValidateAsync"/> first.
+    /// </summary>
+    string? GetDenialMessage(string? environmentName = null);
 }
 
 /// <summary>
 /// Validates that the MCP server's API key matches Sitefinity's configured key
 /// by calling the /RestApi/mcp/ping endpoint. Caches Valid/InvalidKey for 5 minutes
-/// and Unreachable for 15 seconds per environment.
+/// and Unreachable/IpDenied for 15 seconds per environment (an IP denial is usually fixed by an admin
+/// editing the allowlist, so it should clear quickly).
 /// </summary>
 public sealed class ApiKeyValidationService : IApiKeyValidationService
 {
     private readonly IEnvironmentResolver _resolver;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<ApiKeyValidationService> _logger;
-    private readonly ConcurrentDictionary<string, (ApiKeyValidationResult Result, FeatureRoster? Features, string? PluginVersion, DateTime ExpiresAt)> _cache = new();
+    private readonly ConcurrentDictionary<string, (ApiKeyValidationResult Result, FeatureRoster? Features, string? PluginVersion, string? DenialMessage, DateTime ExpiresAt)> _cache = new();
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan UnreachableCacheDuration = TimeSpan.FromSeconds(15);
 
@@ -90,10 +104,12 @@ public sealed class ApiKeyValidationService : IApiKeyValidationService
             return cached.Result;
         }
 
-        var (result, ping) = await PingAsync(config, ct);
+        var (result, ping, denialMessage) = await PingAsync(config, ct);
 
-        var ttl = result == ApiKeyValidationResult.Unreachable ? UnreachableCacheDuration : CacheDuration;
-        this._cache[name] = (result, ping?.Features, ping?.PluginVersion, DateTime.UtcNow.Add(ttl));
+        var ttl = result is ApiKeyValidationResult.Unreachable or ApiKeyValidationResult.IpDenied
+            ? UnreachableCacheDuration
+            : CacheDuration;
+        this._cache[name] = (result, ping?.Features, ping?.PluginVersion, denialMessage, DateTime.UtcNow.Add(ttl));
 
         return result;
     }
@@ -120,13 +136,20 @@ public sealed class ApiKeyValidationService : IApiKeyValidationService
         return this._cache.TryGetValue(name, out var cached) ? cached.PluginVersion : null;
     }
 
+    public string? GetDenialMessage(string? environmentName = null)
+    {
+        var (name, _) = this._resolver.Resolve(environmentName);
+
+        return this._cache.TryGetValue(name, out var cached) ? cached.DenialMessage : null;
+    }
+
     public void InvalidateCache(string? environmentName = null)
     {
         var (name, _) = this._resolver.Resolve(environmentName);
         this._cache.TryRemove(name, out _);
     }
 
-    private async Task<(ApiKeyValidationResult Result, PingResponse? Ping)> PingAsync(
+    private async Task<(ApiKeyValidationResult Result, PingResponse? Ping, string? DenialMessage)> PingAsync(
         EnvironmentConfig config, CancellationToken ct)
     {
         try
@@ -145,32 +168,43 @@ public sealed class ApiKeyValidationService : IApiKeyValidationService
                     this._logger.LogDebug(
                         "Ping returned HTML or redirected to bootstrap page for {Url} — site is still starting",
                         config.Url);
-                    return (ApiKeyValidationResult.Unreachable, null);
+                    return (ApiKeyValidationResult.Unreachable, null, null);
                 }
 
                 this._logger.LogDebug("API key validated for {Url}", config.Url);
-                return (ApiKeyValidationResult.Valid, await ReadPingAsync(response, config, ct));
+                return (ApiKeyValidationResult.Valid, await ReadPingAsync(response, config, ct), null);
+            }
+
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                var denial = await response.ReadIpDeniedMessageAsync(ct);
+
+                if (denial is not null)
+                {
+                    this._logger.LogWarning("MCP access denied by the IP restriction on {Url}: {Message}", config.Url, denial);
+                    return (ApiKeyValidationResult.IpDenied, null, denial);
+                }
             }
 
             if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
             {
                 this._logger.LogWarning("API key rejected by {Url} (HTTP {StatusCode})", config.Url, (int)response.StatusCode);
-                return (ApiKeyValidationResult.InvalidKey, null);
+                return (ApiKeyValidationResult.InvalidKey, null, null);
             }
 
             // Any other status (404, 500, etc.) — treat as unreachable
             this._logger.LogWarning("Unexpected response from {Url}/RestApi/mcp/ping: HTTP {StatusCode}", config.Url, (int)response.StatusCode);
-            return (ApiKeyValidationResult.Unreachable, null);
+            return (ApiKeyValidationResult.Unreachable, null, null);
         }
         catch (TaskCanceledException)
         {
             this._logger.LogWarning("API key validation timed out for {Url}", config.Url);
-            return (ApiKeyValidationResult.Unreachable, null);
+            return (ApiKeyValidationResult.Unreachable, null, null);
         }
         catch (HttpRequestException ex)
         {
             this._logger.LogWarning(ex, "Could not reach {Url} for API key validation", config.Url);
-            return (ApiKeyValidationResult.Unreachable, null);
+            return (ApiKeyValidationResult.Unreachable, null, null);
         }
     }
 

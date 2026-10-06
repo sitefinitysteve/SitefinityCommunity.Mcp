@@ -880,12 +880,31 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         private static void CollectIndexPipesFromProvider(
             string providerName, List<IndexPipeRef> pipes, HashSet<string> seen, List<string> warnings)
         {
+            // Spans the pipe loop too: each pipe's publishing point and content sources are lazy loads.
+            using (var elevation = new McpElevationScope())
+            {
+                CollectIndexPipesFromProvider(providerName, pipes, seen, warnings, elevation);
+            }
+        }
+
+        /// <summary>
+        /// Body of the four-argument <c>CollectIndexPipesFromProvider</c>, run inside its elevation scope.
+        /// </summary>
+        /// <param name="providerName">Publishing provider to open.</param>
+        /// <param name="pipes">Accumulating result list.</param>
+        /// <param name="seen">De-duplication keys.</param>
+        /// <param name="warnings">Warning sink.</param>
+        /// <param name="elevation">Scope that elevates the provider's manager.</param>
+        private static void CollectIndexPipesFromProvider(
+            string providerName, List<IndexPipeRef> pipes, HashSet<string> seen, List<string> warnings,
+            McpElevationScope elevation)
+        {
             List<SearchIndexPipeSettings> indexPipes;
 
             try
             {
                 var manager = PublishingManager.GetManager(providerName);
-                TrySuppressSecurity(manager);
+                elevation.Elevate(manager);
 
                 // Query the pipes directly: an index whose publishing point cannot be walked is still
                 // found this way, and the point is read back off the pipe.
@@ -1053,32 +1072,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             // Title-case the lower-cased form so an all-lower catalog name reads naturally; a name that
             // already carries capitals keeps them, since ToTitleCase leaves upper-case words alone.
             return CultureInfo.InvariantCulture.TextInfo.ToTitleCase(spaced.ToLowerInvariant());
-        }
-
-        /// <summary>
-        /// Turns off provider-level security checks for a read. An MCP request carries no Sitefinity
-        /// identity, so an un-suppressed provider can legitimately return nothing at all.
-        /// </summary>
-        /// <param name="manager">Manager whose provider should stop filtering by permissions.</param>
-        private static void TrySuppressSecurity(object manager)
-        {
-            try
-            {
-                var providerProp = manager.GetType().GetProperty("Provider");
-                var provider = providerProp == null ? null : providerProp.GetValue(manager, null);
-                var suppress = provider == null
-                    ? null
-                    : provider.GetType().GetProperty("SuppressSecurityChecks");
-
-                if (suppress != null && suppress.CanWrite)
-                {
-                    suppress.SetValue(provider, true, null);
-                }
-            }
-            catch (Exception)
-            {
-                // Best-effort: the read is attempted either way.
-            }
         }
 
         /// <summary>

@@ -124,7 +124,7 @@ A **correct key always wins** — it is evaluated before the freeze is applied, 
 
 Notes:
 
-- The bucket is the **direct connection IP**. `X-Forwarded-For` is ignored on purpose (it is attacker-controlled). Behind a reverse proxy every caller shares one bucket — safe because a valid key always resets it.
+- The bucket is the **direct connection IP**. `X-Forwarded-For` is ignored on purpose (it is attacker-controlled) unless the request comes from a configured **Trusted Proxy** (section 3e). Behind a reverse proxy with no trusted proxies listed, every caller shares one bucket. That is safe because a valid key always resets it.
 - Thresholds are fixed constants; there is nothing to configure and nothing to turn off.
 - Memory is capped at 10,000 tracked IPs and the whole path fails open — a throttle problem degrades to a normal 401, never a 500.
 - The API key comparison is constant-time, so response timing cannot leak the key.
@@ -136,15 +136,26 @@ When testing with curl, expect attempts 1–10 to return 401 and attempt 11 to b
 **Audit Requests** under **McpSettings** (default **on**) appends one line per request — accepted or rejected — to `App_Data\Sitefinity\Logs\McpAudit.log`:
 
 ```
-{utcIso}Z | ip={directIp} | xff={X-Forwarded-For or -} | {METHOD} {path} | {redactedQuery} | auth={valid|invalid-key|missing-key|throttled|disabled}
+{utcIso}Z | ip={directIp} | xff={X-Forwarded-For or -} | {METHOD} {path} | {redactedQuery} | auth={valid|invalid-key|missing-key|throttled|disabled|ip-denied}
 ```
 
 - **Requests only, never results.**
+- When a trusted proxy forwarded the request, the line ends with `client={address}`, the address the allowlist and throttle actually judged.
 - `ip=` is the direct connection address (what the throttle uses). `xff=` is the `X-Forwarded-For` header verbatim, capped at 200 chars — useful behind a proxy, but forgeable, so treat it as a lead rather than proof.
 - Query strings are secret-redacted; newlines and pipes are stripped so a crafted URL cannot forge lines.
 - An `invalid-key` line adds `attempted: len={n} prefix={6 chars} sha256={12 hex}` so you can identify a stale or cross-environment key by hashing your known keys and comparing. The raw key is never written — and a **valid** key is never fingerprinted in any form.
 - Rolls at 10 MB (`McpAudit.1.log` … `McpAudit.3.log`). The whole path fails open: if the file is locked, the disk is full, or the Logs folder is missing, auditing is skipped and the request is unaffected.
 - The file sits in the normal Sitefinity Logs folder on purpose, so the MCP's own log tools (`sitefinity_read_log_file("McpAudit.log")`, `sitefinity_search_logs`) can read it.
+
+### 3e. IP restrictions (optional, off by default)
+
+**McpSettings > IP Restrictions** adds an allowlist on top of the API key:
+
+- **Allowed IP Ranges.** Comma-separated addresses and CIDR ranges, IPv4 or IPv6, e.g. `203.0.113.7, 10.0.0.0/8, 2001:db8::/32`. Blank means no restriction. When set, any other address gets HTTP **403** before its key is checked, `/mcp/ping` included.
+- **Trusted Proxies.** Only for sites behind a reverse proxy, load balancer or CDN. List your proxies. `X-Forwarded-For` is then honored for requests arriving from them: it is walked right to left, skipping trusted hops, and the first untrusted address is the client. With this blank, `X-Forwarded-For` is ignored.
+- **Fails closed.** A value that is set but contains nothing valid refuses every request. So do an unparsable client address and a forwarded chain that can't be resolved. IPv4 must be four plain decimal octets (`10`, hex and octal forms are rejected).
+- Takes effect on the next request; no recycle needed.
+- The 403 body is `{ Denied: "ip", ClientIp, Reason }` with error code `IpNotAllowed`. It names the caller's own address, never the configured list.
 
 ### 4. Verify
 

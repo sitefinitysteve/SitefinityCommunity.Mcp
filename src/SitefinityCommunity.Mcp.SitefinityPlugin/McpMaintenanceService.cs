@@ -179,49 +179,53 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 throw HttpError.BadRequest("PageIdentifier is required when Scope is 'page'.");
             }
 
-            var node = ResolvePageNode(pageIdentifier, response);
-            if (node == null)
+            // Elevation spans the whole operation: GetPageData() below is a lazy load on the node.
+            using (var elevation = new McpElevationScope())
             {
-                throw HttpError.NotFound("Page not found: " + pageIdentifier);
-            }
-
-            // Invalidate via cache-dependency notification keyed on the page node (and its page data when
-            // reachable) — the same mechanism Sitefinity uses to expire a single page's output cache.
-            var keys = new List<CacheDependencyKey>
-            {
-                new CacheDependencyKey { Key = node.Id.ToString(), Type = typeof(PageNode) },
-            };
-
-            try
-            {
-                var pageData = node.GetPageData();
-                if (pageData != null)
+                var node = ResolvePageNode(pageIdentifier, response, elevation);
+                if (node == null)
                 {
-                    keys.Add(new CacheDependencyKey { Key = pageData.Id.ToString(), Type = typeof(PageData) });
+                    throw HttpError.NotFound("Page not found: " + pageIdentifier);
                 }
-            }
-            catch (Exception) { /* page-data key is a bonus; the node key is the primary */ }
 
-            try
-            {
-                CacheDependency.Notify(keys);
-                response.Success = true;
-                response.Message = "Invalidated the output-cache dependency for page '" + (node.Title ?? node.Name) + "'.";
-            }
-            catch (Exception ex)
-            {
-                response.Success = false;
-                response.Message = "Could not invalidate this page's output cache: " + ex.Message +
-                    " Use Scope=whole or recycle instead.";
+                // Invalidate via cache-dependency notification keyed on the page node (and its page data when
+                // reachable) — the same mechanism Sitefinity uses to expire a single page's output cache.
+                var keys = new List<CacheDependencyKey>
+                {
+                    new CacheDependencyKey { Key = node.Id.ToString(), Type = typeof(PageNode) },
+                };
+
+                try
+                {
+                    var pageData = node.GetPageData();
+                    if (pageData != null)
+                    {
+                        keys.Add(new CacheDependencyKey { Key = pageData.Id.ToString(), Type = typeof(PageData) });
+                    }
+                }
+                catch (Exception) { /* page-data key is a bonus; the node key is the primary */ }
+
+                try
+                {
+                    CacheDependency.Notify(keys);
+                    response.Success = true;
+                    response.Message = "Invalidated the output-cache dependency for page '" + (node.Title ?? node.Name) + "'.";
+                }
+                catch (Exception ex)
+                {
+                    response.Success = false;
+                    response.Message = "Could not invalidate this page's output cache: " + ex.Message +
+                        " Use Scope=whole or recycle instead.";
+                }
             }
         }
 
         // ── Helpers ──────────────────────────────────────────────────
 
-        private PageNode ResolvePageNode(string identifier, McpMaintenanceResponse response)
+        private PageNode ResolvePageNode(string identifier, McpMaintenanceResponse response, McpElevationScope elevation)
         {
             var pageManager = PageManager.GetManager();
-            pageManager.Provider.SuppressSecurityChecks = true;
+            elevation.Elevate(pageManager);
 
             Guid guid;
             if (Guid.TryParse(identifier, out guid))
