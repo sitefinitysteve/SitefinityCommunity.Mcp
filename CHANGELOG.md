@@ -4,52 +4,50 @@ All notable changes to **SitefinityCommunity.Mcp** are documented here. This pro
 
 ## [3.10.0] — 2026-11-30
 
-Security and correctness release from an outside audit (Gemini, cross-checked by Fable). **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). No new plugin files. Plugins older than this still work with the new server; the server adds its own redaction for their log output.
+A redaction, reliability and quality release, plus opt-in Skills over MCP. **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). No new plugin files. Older plugins keep working with the new server, which also applies its own redaction to their log output.
 
-### Security
+### Improved redaction
 
-- **Remote log tools were not redacted.** In remote mode (staging/prod) `sitefinity_read_log_file`, `sitefinity_search_logs` and the last-error endpoint returned raw log text. The plugin now redacts all three, and the MCP server redacts again as a backstop for older plugins.
-- **Log search matched before redacting**, locally and remotely, so a pattern could confirm a hidden secret one guess at a time. A line now counts as a match only if it still matches after redaction, the same rule form-response search already followed. The raw line is tested first as a cheap filter and only matching lines are redacted: redacting every line up front made a search that matches nothing take over 5 minutes on dev.medportal.ca's 876 MB of logs; it now takes 7 seconds.
-- **`AppKey` widget properties were returned raw.** A live page on dev.medportal.ca has an `ExternalSsoController` widget whose `AppKey` came back in full from `get_page_details` and `get_page_widget_tree`. `appkey` and `app_key` are now on both redactors' deny-lists.
-- **Widget properties were not redacted.** `sitefinity_get_page_details`, `sitefinity_get_widget_properties` and `sitefinity_get_page_widget_tree` now blank credential-named properties and pattern-scan every value (before truncating). `sitefinity_where_used` property search matches after redaction, and the form-field `Debug=true` dump is redacted too.
-- **Settings search leaked hidden sections.** It reported a per-query count of hits removed from administrator-excluded sections, which told a caller whether a term existed inside one, and returned short pages. The count is gone and the search over-fetches when sections are excluded.
-- **The config reader returned McpConfig's own access lists** (`AllowedIpRanges`, `TrustedProxies`, `ExcludedSections`, `ExcludedFields`). They are now withheld like credentials.
-- **More credential shapes are redacted** on both sides: short `Basic` auth headers, `X-MCP-API-Key` / `X-Api-Key` / `Api-Key` / `Ocp-Apim-Subscription-Key` headers, `SharedAccessKey=` / `SharedAccessSignature=`, credential-shaped URL query parameters (`apikey`, `token`, `access_token`, `sig`, `code`, ...), credential-named JSON properties, PEM private-key blocks, and quoted `Password="…"`. A test now proves the server and plugin redactors give identical output.
+- **Log redaction in remote mode.** `sitefinity_read_log_file`, `sitefinity_search_logs` and the last-error endpoint are now redacted by the plugin, with the MCP server adding a second pass for older plugins.
+- **Search matches after redaction.** Log search now matches against redacted text, the same rule form-response search uses. It stays fast on large log sets because only matching lines are redacted.
+- **Widget properties.** `sitefinity_get_page_details`, `sitefinity_get_widget_properties` and `sitefinity_get_page_widget_tree` now blank credential-named properties (including `AppKey`-style settings) and scan every value. `sitefinity_where_used` property search and the form-field `Debug=true` dump follow the same rules.
+- **Settings search** no longer reports how many hits came from administrator-excluded sections, and fills its pages normally when sections are excluded.
+- **Config reader** now withholds McpConfig's own access lists (`AllowedIpRanges`, `TrustedProxies`, `ExcludedSections`, `ExcludedFields`).
+- **More credential formats recognised**, on both sides: `Basic` auth headers, API-key headers (including `X-MCP-API-Key`), `SharedAccessKey` / SAS signatures, credential-style URL parameters, credential-named JSON properties, PEM private keys and quoted passwords. A new test keeps the server and plugin redactors identical.
 
-### Fixed
+### Improved
 
-- **`read_log_file("McpAudit.log")` returned one stale line.** Files with no 40-dash separator are now read one entry per line, with the timestamp lifted out.
-- **Reading a log loaded the whole file into memory** on both sides. Reads now take only the end of the file (the server asks for 4 MB; the plugin caps any read at 16 MB and last-error at 2 MB).
-- **An invalid regex in plugin log search returned a 500.** It is now a 400 with the reason; a regex timeout is a 400 too.
-- **`list_page_routes` reported every page as published and included recycle-bin pages.** It now reads the real workflow state and excludes deleted pages.
-- **Form-response search with a `searchTerm` loaded every submission into memory.** It now scans newest-first in batches, at most 10,000 entries or 20 seconds, and says so in `Warnings` when it stops early.
-- **A disabled plugin was reported as "API key mismatch"**, and a throttled address (HTTP 429) as "unreachable", which triggered a pointless 90-second wait. Both now have their own message; `check_status` explains them.
-- **Tools swallowed the restart and capability-disabled errors**, so a mid-session Sitefinity restart never cleared the cached "key is valid" result, and several tools returned errors as ordinary text. Those exceptions now reach the tool filter, and every tool reports failures as real MCP errors.
-- **`list_environments` and `set_default_environment` pinged Sitefinity first.** They only read local config, so they now run without a ping, even when the site is down.
-- **After waiting for a site to boot, the capability check was skipped.** It now runs.
-- **Sub-capability 403s read "McpSettings > requested".** Forms > Allow Responses and Config Reader > Excluded Sections are now named correctly.
-- **"Plugin out of date" advice** now leads with `sitefinity-comm-mcp update-plugin` (the server carries the matching plugin sources) and is given on a 404 from every list/search endpoint, not just three.
-- **The API-routes self-call could hang for 100 seconds.** It now times out after 5.
-- **`install-plugin` / `update-plugin` left removed plugin files behind** and added a new empty `<ItemGroup>` to classic projects on every run. It now deletes files the plugin no longer ships and is idempotent.
-- **`install-skills.ps1` could empty the canonical skill copy** on Windows PowerShell 5.1 when replacing a symlinked skill. It now removes only the link.
+- **Log reading** takes only the end of large files, and line-based logs such as `McpAudit.log` are read one entry per line.
+- **Clearer errors:** an invalid search pattern returns a 400 with the reason; a disabled plugin and a throttled address each get their own message, which `sitefinity_check_status` explains; tools report failures as proper MCP errors.
+- **`sitefinity_list_page_routes`** shows each page's real published or draft state and leaves out pages in the recycle bin.
+- **Form-response search** scans the newest submissions in batches with a size and time limit, noting in `Warnings` when it stops early.
+- **Restart handling:** a Sitefinity restart mid-session is detected and recovered from automatically, and the capability check also runs after waiting for a site to start.
+- **`sitefinity_list_environments` and `sitefinity_set_default_environment`** work even when the selected site is down.
+- **Plugin update advice** recommends `sitefinity-comm-mcp update-plugin`, and appears for any list or search endpoint the installed plugin doesn't have yet.
+- **Admin settings** are named correctly when Forms > Allow Responses or Config Reader > Excluded Sections blocks a call.
+- **API route discovery** times out after 5 seconds instead of 100.
+- **`install-plugin` / `update-plugin`** remove plugin files a newer version no longer ships and leave the project file tidy on repeat runs.
+- **`install-skills.ps1`** replaces linked skills safely on Windows PowerShell 5.1.
 
 ### Added
 
-- **Skills over MCP (experimental, opt-in).** Set `"serveSkills": true` in `sitefinity-mcp.json` and the server serves its 18 bundled skills itself through the MCP Skills extension (SEP-2640): `skills/list`, `skills/get`, and each file as a `skill://` resource with a SHA-256 manifest. The skills are built into the server, so they update with it and retired skills disappear on their own. Uses the new `ModelContextProtocol.Extensions.Skills` 2.4.0 package.
+- **Skills over MCP (experimental, opt-in).** Set `"serveSkills": true` in `sitefinity-mcp.json` and the server serves its 18 bundled skills itself through the MCP Skills extension (SEP-2640): `skills/list`, `skills/get`, and each file as a `skill://` resource with a SHA-256 manifest. The skills are built into the server, so they update with it. Uses the new `ModelContextProtocol.Extensions.Skills` 2.4.0 package.
   - **Why it is off by default:**
     - Claude Code, Copilot and Cursor don't read skills from MCP servers yet, so turning it on today only adds about 56 `skill://` entries to the server's resource list.
-    - Anyone who also installed the skills with `npx skills` or `install-skills.ps1` would get a second copy of all 18 the moment their client starts supporting it.
-    - The SDK marks the Skills API experimental (`MCPEXP005`, "subject to change or removal"), so only people who opt in should depend on it.
+    - Anyone who also installed the skills with `npx skills` or `install-skills.ps1` would get a second copy of all 18 once their client supports it.
+    - The SDK marks the Skills API experimental (`MCPEXP005`), so only people who opt in should depend on it.
   - **When to turn it on:** once your MCP client supports MCP Skills (see the [client matrix](https://modelcontextprotocol.io/extensions/client-matrix)). Set `"serveSkills": true` and remove the file-installed copies at the same time. MCP Inspector already supports it if you want to try it now.
+- **New skill `sitefinity-incident-triage`:** an operator playbook for an erroring, slow or crashed site, covering which MCP diagnostics to run in which order and how to read them.
 
 ### Changed
 
-- **Server instructions** now map every tool to the question it answers (they named 6 of 32).
-- **The designer-attributes MCP resource is served from `skills/sitefinity-designer-attributes/SKILL.md`** directly; the duplicate copy is gone.
-- **Skills:** new `sitefinity-incident-triage`. **`sitefinity-page-controls-map` is merged into `sitefinity-page-inspector`** (still 18 skills): its column reference, `SiblingId` walker and copy-classifying SQL moved across. Its folder now holds a short "retired" placeholder so `npx skills update` overwrites the old copy instead of leaving it to compete with the merged skill; delete that folder when you see it. `install-skills.ps1` removes retired skills automatically. `sitefinity-best-practices` gains a question-to-tool map and an accurate AdminApp entry; `sitefinity-page-inspector` leads with the widget tree and `where_used`; `sitefinity-debloat-repo` no longer competes with `sitefinity-binding-doctor` for binding YSODs; `sitefinity-vue3-vite8-guide` is vendor-neutral with its large templates moved to `reference/`.
-- **Packages:** `ModelContextProtocol` 2.2.0 → 2.4.0 (verified with a live stdio handshake: initialize, `tools/list`, `resources/list`, a tool call). Test-only: `Microsoft.NET.Test.Sdk` 18.12.0, `NSubstitute` 6.2.0, `xunit.runner.visualstudio` 4.0.1. `Microsoft.Extensions.*` stays on 10.0.11, the latest for the .NET 10 LTS target the server ships on.
-- **CI:** a build-and-test workflow on every push and pull request (with version-consistency and `AGENTS.md` sync checks), and the release workflow now runs the unit tests before publishing. Test packages are pinned and the test build is warning-free.
-- **Docs:** the plugin README had `Enabled` defaulting to true (it is false), listed a `/mcp/routes` endpoint that does not exist, and missed eight routes and two files; README, npm README, `CLAUDE.md` and `AGENTS.md` are brought up to date.
+- **`sitefinity-page-controls-map` is merged into `sitefinity-page-inspector`** (still 18 skills). Its folder holds a short "retired" placeholder so `npx skills update` replaces the old copy; delete that folder when you see it. `install-skills.ps1` removes retired skills automatically.
+- **Skill refresh:** `sitefinity-best-practices` gains a question-to-tool map and a fuller AdminApp entry; `sitefinity-page-inspector` starts with the widget tree and `where_used`; `sitefinity-debloat-repo` and `sitefinity-binding-doctor` have clearer, non-overlapping descriptions; `sitefinity-vue3-vite8-guide` is vendor-neutral, with its large templates moved to `reference/`.
+- **Server instructions** now point to every tool by the question it answers.
+- **The designer-attributes MCP resource** is served straight from its skill, so there is one copy.
+- **Packages:** `ModelContextProtocol` 2.4.0. Test packages updated and pinned.
+- **CI:** build and unit tests on every push and pull request, with version and `AGENTS.md` consistency checks; releases run the unit tests before publishing.
+- **Docs:** README, npm README, plugin README, `CLAUDE.md` and `AGENTS.md` refreshed. The plugin README now lists every endpoint and notes that `Enabled` starts off.
 
 ## [3.9.0] — 2026-10-06
 
