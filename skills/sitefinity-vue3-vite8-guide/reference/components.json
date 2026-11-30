@@ -1,0 +1,14 @@
+{
+  "style": "default",
+  "typescript": true,
+  "tailwind": {
+    "config": "../../tailwind.config.js",
+    "css": "assets/src/vue3/lib/styles/globals.css",
+    "baseColor": "slate",
+    "cssVariables": true
+  },
+  "aliases": {
+    "components": "@/components",
+    "utils": "@/utils"
+  }
+}

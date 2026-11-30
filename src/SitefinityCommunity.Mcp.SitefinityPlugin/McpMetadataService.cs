@@ -651,9 +651,17 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 var baseUrl = new Uri(base.Request.AbsoluteUri).GetLeftPart(UriPartial.Authority);
                 var odataUrl = baseUrl + "/api/default";
 
-                using (var webClient = new System.Net.WebClient())
+                // WebClient has no timeout of its own (HttpWebRequest defaults to 100s), and this is a
+                // loopback call that can hang behind a proxy or TLS terminator. Bound it.
+                var odataRequest = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(odataUrl);
+                odataRequest.Timeout = 5000;
+                odataRequest.ReadWriteTimeout = 5000;
+
+                using (var odataResponse = odataRequest.GetResponse())
+                using (var odataStream = odataResponse.GetResponseStream())
+                using (var odataReader = new System.IO.StreamReader(odataStream))
                 {
-                    var json = webClient.DownloadString(odataUrl);
+                    var json = odataReader.ReadToEnd();
                     var serializer = new JavaScriptSerializer();
                     var doc = serializer.Deserialize<Dictionary<string, object>>(json);
 
@@ -788,11 +796,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                                     {
                                         foreach (var prop in control.Properties)
                                         {
-                                            var val = prop.Value ?? string.Empty;
-                                            if (val.Length > 500)
-                                            {
-                                                val = val.Substring(0, 500) + "... (truncated)";
-                                            }
+                                            var val = SafePropertyValue(prop.Name, prop.Value, 500);
 
                                             widget.Properties[prop.Name] = val;
                                         }
@@ -903,11 +907,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                     {
                         foreach (var prop in control.Properties)
                         {
-                            var val = prop.Value ?? string.Empty;
-                            if (val.Length > 2000)
-                            {
-                                val = val.Substring(0, 2000) + "... (truncated)";
-                            }
+                            var val = SafePropertyValue(prop.Name, prop.Value, 2000);
 
                             response.Properties[prop.Name] = val;
                         }
@@ -1188,11 +1188,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                                         continue; // container, not a value
                                     }
 
-                                    var val = prop.Value ?? string.Empty;
-                                    if (val.Length > 500)
-                                    {
-                                        val = val.Substring(0, 500) + "... (truncated)";
-                                    }
+                                    var val = SafePropertyValue(prop.Name, prop.Value, 500);
 
                                     widget.Properties[prop.Name] = val;
                                 }
@@ -1606,6 +1602,29 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         }
 
         /// <summary>
+        /// Redacts, then truncates, a widget property value before it leaves the server. Custom widgets
+        /// routinely keep API keys and webhook URLs in designer settings. A credential-named property is
+        /// blanked outright; anything else goes through the pattern scanner. Redacting before truncating
+        /// keeps a token cut in half by the truncation from slipping past the patterns.
+        /// </summary>
+        private static string SafePropertyValue(string name, string value, int truncateLength)
+        {
+            if (McpSecretRedactor.IsDeniedKey(name))
+            {
+                return McpSecretRedactor.Placeholder;
+            }
+
+            var val = McpSecretRedactor.Redact(value ?? string.Empty);
+
+            if (val.Length > truncateLength)
+            {
+                val = val.Substring(0, truncateLength) + "... (truncated)";
+            }
+
+            return val;
+        }
+
+        /// <summary>
         /// Extracts Level 2 (Settings children) properties from a control's property collection.
         /// The "Settings" Level 1 property is a container whose ChildProperties hold the actual
         /// widget configuration values (designer fields, content, etc.).
@@ -1622,11 +1641,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 {
                     foreach (var child in prop.ChildProperties)
                     {
-                        var val = child.Value ?? string.Empty;
-                        if (val.Length > truncateLength)
-                        {
-                            val = val.Substring(0, truncateLength) + "... (truncated)";
-                        }
+                        var val = SafePropertyValue(child.Name, child.Value, truncateLength);
 
                         target[child.Name] = val;
                     }
@@ -1674,9 +1689,11 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                     }
 
                     // Direct entity query — materialize once, avoid N+1 parent walks.
+                    // Recycle-bin pages keep their node row, so IsDeleted must be filtered explicitly.
                     var nodes = pm.GetPageNodes()
                         .Where(n => n.RootNodeId == frontendRootId)
                         .Where(n => n.NodeType == NodeType.Standard)
+                        .Where(n => !n.IsDeleted)
                         .ToList();
 
                     foreach (var node in nodes)
@@ -1763,8 +1780,13 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                                 Slug = slug,
                                 AdditionalUrls = additional,
                                 NodeType = "Standard",
-                                IsPublished = true,
+
+                                // Same rule as page-details: the node's workflow state, not an assumption.
+                                IsPublished = string.Equals(node.ApprovalWorkflowState, "Published", StringComparison.OrdinalIgnoreCase),
                                 Depth = depth,
+
+                                // URL evaluation is not inspected here: reading it means loading every
+                                // page's PageData, which is what made the old sitemap walk time out.
                                 HasUrlEvaluation = false,
                                 UrlEvaluationMode = string.Empty
                             });

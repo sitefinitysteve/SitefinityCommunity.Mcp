@@ -6,6 +6,8 @@ namespace SitefinityCommunity.Mcp.Services;
 
 /// <summary>
 /// Parses Sitefinity's standard log format where entries are delimited by 40-dash separators.
+/// Files with no separator at all (McpAudit.log and other one-line-per-event logs) are parsed
+/// one entry per line instead.
 /// </summary>
 public sealed partial class LogParsingService
 {
@@ -48,6 +50,11 @@ public sealed partial class LogParsingService
             return Array.Empty<LogEntry>();
         }
 
+        if (!content.Contains(Separator, StringComparison.Ordinal))
+        {
+            return ParseLines(content);
+        }
+
         var blocks = content.Split(new[] { Separator }, StringSplitOptions.RemoveEmptyEntries);
         var entries = new List<LogEntry>();
 
@@ -66,7 +73,8 @@ public sealed partial class LogParsingService
     }
 
     /// <summary>
-    /// Gets the last N entries from raw log text. Reads from the end for efficiency.
+    /// Gets the last N entries from raw log text. Callers bound the text itself by reading only the
+    /// end of the file (<see cref="LogTail"/>), so parsing all of it here stays cheap.
     /// </summary>
     public IReadOnlyList<LogEntry> GetLastEntries(string content, int count)
     {
@@ -75,6 +83,38 @@ public sealed partial class LogParsingService
         return allEntries
             .Skip(Math.Max(0, allEntries.Count - count))
             .ToList();
+    }
+
+    /// <summary>
+    /// One entry per non-empty line, the whole line as the message. A leading ISO-8601 timestamp
+    /// (the audit log's first field) is lifted into <see cref="LogEntry.Timestamp"/>.
+    /// </summary>
+    private static IReadOnlyList<LogEntry> ParseLines(string content)
+    {
+        var entries = new List<LogEntry>();
+
+        foreach (var raw in content.Split('\n'))
+        {
+            var line = raw.Trim();
+
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            var entry = new LogEntry { RawText = line, Message = line };
+            var firstField = line.Split(' ', 2)[0];
+
+            if (DateTime.TryParse(firstField, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var ts))
+            {
+                entry.Timestamp = ts;
+                entry.Message = line[firstField.Length..].TrimStart(' ', '|');
+            }
+
+            entries.Add(entry);
+        }
+
+        return entries;
     }
 
     private static LogEntry ParseBlock(string block)

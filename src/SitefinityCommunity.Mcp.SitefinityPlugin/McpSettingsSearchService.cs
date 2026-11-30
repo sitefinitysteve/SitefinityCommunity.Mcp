@@ -62,7 +62,13 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                     return response;
                 }
 
-                var query = BuildSearchQuery(request.Query, take, response.Warnings);
+                // Hits in an administrator-excluded section are dropped before Take, so a page could
+                // come back short and hint that a hidden section matched. When anything is excluded,
+                // over-fetch to the ceiling so the visible page fills up like any other.
+                var excluded = McpCapabilities.GetExcludedConfigSections();
+                var fetch = excluded.Count > 0 ? MaxTake * 3 : take;
+
+                var query = BuildSearchQuery(request.Query, fetch, response.Warnings);
                 if (query == null)
                 {
                     response.IndexAvailable = false;
@@ -93,11 +99,8 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 response.IndexAvailable = true;
 
                 // Hits in an administrator-excluded section are dropped BEFORE Take and before the
-                // count, so the returned count stays honest and a hidden section cannot be inferred
-                // from a short page. The filter runs regardless of the query — it is not a
-                // term-dependent behaviour that could be probed.
-                var excluded = McpCapabilities.GetExcludedConfigSections();
-                var hiddenHits = 0;
+                // count. Nothing about them is reported: a per-query count of hidden hits would tell
+                // the caller whether a term exists inside a hidden section.
 
                 foreach (var doc in resultSet)
                 {
@@ -110,7 +113,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
                     if (McpCapabilities.IsSectionExcluded(hit.Section, excluded))
                     {
-                        hiddenHits++;
                         continue;
                     }
 
@@ -123,12 +125,6 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 }
 
                 response.ReturnedCount = response.Results.Count;
-
-                if (hiddenHits > 0)
-                {
-                    response.Warnings.Add(hiddenHits + " result(s) were removed because their configuration " +
-                        "section is hidden by the administrator (McpSettings > Config Reader > Excluded Sections).");
-                }
             }
             catch (HttpError)
             {

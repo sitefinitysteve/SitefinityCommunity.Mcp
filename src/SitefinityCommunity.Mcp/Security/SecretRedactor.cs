@@ -24,7 +24,7 @@ public static partial class SecretRedactor
             "token", "accesstoken", "access_token", "refreshtoken", "refresh_token",
             "clientsecret", "client_secret", "connectionstring", "connection_string",
             "privatekey", "private_key", "smtppassword", "bearer", "authorization",
-            "cookie", "x-api-key", "x_api_key",
+            "cookie", "x-api-key", "x_api_key", "appkey", "app_key",
         }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly string[] SubstringDenyFragments =
@@ -68,8 +68,11 @@ public static partial class SecretRedactor
         }
 
         var s = input;
+        s = PemPrivateKeyPattern().Replace(s, "[REDACTED:private-key]");
         s = JwtPattern().Replace(s, "[REDACTED:jwt]");
         s = BearerPattern().Replace(s, m => m.Groups[1].Value + " [REDACTED:bearer]");
+        s = BasicAuthPattern().Replace(s, "Basic [REDACTED:basic]");
+        s = ApiKeyHeaderPattern().Replace(s, m => m.Groups[1].Value + ": [REDACTED:api-key]");
         s = AwsAccessKeyPattern().Replace(s, "[REDACTED:aws-key]");
         s = AwsSecretPattern().Replace(s, m => m.Groups[1].Value + "=[REDACTED:aws-secret]");
         s = InstrumentationKeyPattern().Replace(s, "InstrumentationKey=[REDACTED:appinsights]");
@@ -77,6 +80,10 @@ public static partial class SecretRedactor
         s = SlackTokenPattern().Replace(s, "[REDACTED:slack]");
         s = GitHubTokenPattern().Replace(s, "[REDACTED:github]");
         s = AzureStorageKeyPattern().Replace(s, "AccountKey=[REDACTED:azure-storage]");
+        s = SharedAccessKeyPattern().Replace(s, m => m.Groups[1].Value + "=[REDACTED:sas]");
+        s = UrlSecretParamPattern().Replace(s, m => m.Groups[1].Value + "=[REDACTED]");
+        s = JsonSecretPropertyPattern().Replace(s, m => "\"" + m.Groups[1].Value + "\":\"[REDACTED]\"");
+        s = QuotedPasswordPattern().Replace(s, m => m.Groups[1].Value + "=[REDACTED]");
         s = ConnStringPasswordPattern().Replace(s, m => m.Groups[1].Value + "=[REDACTED]");
         return s;
     }
@@ -136,4 +143,33 @@ public static partial class SecretRedactor
     // SQL connection-string password fragment: "Password=...;" / "pwd=...;"
     [GeneratedRegex(@"\b(Password|Pwd)\s*=\s*([^;""'\s]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex ConnStringPasswordPattern();
+
+    // Quoted connection-string password: Password="my pass" / Pwd='x'
+    [GeneratedRegex(@"\b(Password|Pwd)\s*=\s*(""[^""]*""|'[^']*')", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex QuotedPasswordPattern();
+
+    // Short Basic credentials. The lookahead needs a digit or "=" padding so prose like
+    // "Basic information" is left alone.
+    [GeneratedRegex(@"\bBasic\s+(?=[A-Za-z0-9+/]*[0-9=])[A-Za-z0-9+/]{8,}={0,2}", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex BasicAuthPattern();
+
+    // API-key request headers, including this project's own X-MCP-API-Key
+    [GeneratedRegex(@"\b(X-MCP-API-Key|X-Api-Key|Api-Key|Ocp-Apim-Subscription-Key)\s*[:=]\s*[^\s;,&""']{6,}", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex ApiKeyHeaderPattern();
+
+    // Azure Service Bus / Event Hubs / SAS connection-string keys
+    [GeneratedRegex(@"\b(SharedAccessKey|SharedAccessSignature)\s*=\s*[^;\s""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex SharedAccessKeyPattern();
+
+    // Credential-shaped URL query parameters (?apikey=, &token=, &sig= for Azure SAS, OAuth code, ...)
+    [GeneratedRegex(@"([?&;](?:api[_\-]?key|access_token|refresh_token|id_token|token|sig|client_secret|password|pwd|key|code))=([^&#\s""'<>]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex UrlSecretParamPattern();
+
+    // JSON properties whose name looks like a credential: "clientSecret":"...", "apiKey":"..."
+    [GeneratedRegex(@"""([A-Za-z0-9_\-]*(?:password|passwd|pwd|secret|apikey|api_key|api-key|token|privatekey|private_key)[A-Za-z0-9_\-]*)""\s*:\s*""(?:[^""\\]|\\.)*""", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex JsonSecretPropertyPattern();
+
+    // PEM private key blocks. An unterminated block redacts to the end of the input.
+    [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", RegexOptions.Compiled)]
+    private static partial Regex PemPrivateKeyPattern();
 }

@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Text;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Services;
 
 namespace SitefinityCommunity.Mcp.Tools;
@@ -60,11 +62,11 @@ public sealed class SitefinityInfoTools
         }
         catch (HttpRequestException ex)
         {
-            return $"Error fetching site info: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.";
+            throw new McpException($"Error fetching site info: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error fetching site info: {ex.Message}";
+            throw new McpException($"Error fetching site info: {ex.Message}");
         }
     }
 
@@ -102,11 +104,11 @@ public sealed class SitefinityInfoTools
         }
         catch (HttpRequestException ex)
         {
-            return $"Error listing modules: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.";
+            throw new McpException($"Error listing modules: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error listing modules: {ex.Message}";
+            throw new McpException($"Error listing modules: {ex.Message}");
         }
     }
 }

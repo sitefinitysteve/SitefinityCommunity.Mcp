@@ -27,7 +27,19 @@ public enum ApiKeyValidationResult
     /// <c>IpNotAllowed</c>). The key was never checked. <see cref="IApiKeyValidationService.GetDenialMessage"/>
     /// carries the plugin's explanation, including the address it saw.
     /// </summary>
-    IpDenied
+    IpDenied,
+
+    /// <summary>
+    /// The plugin is installed but switched off at runtime (Admin &gt; Advanced &gt; McpSettings &gt; Enabled).
+    /// It answers 401 with "MCP endpoints are disabled.", which is not a key problem.
+    /// </summary>
+    Disabled,
+
+    /// <summary>
+    /// HTTP 429: the configured key is being rejected and the plugin has frozen this address after
+    /// repeated failures. A correct key is still accepted immediately, so the fix is the key.
+    /// </summary>
+    Throttled
 }
 
 /// <summary>
@@ -63,7 +75,8 @@ public interface IApiKeyValidationService
     void InvalidateCache(string? environmentName = null);
 
     /// <summary>
-    /// The plugin's explanation from the last ping when it returned <see cref="ApiKeyValidationResult.IpDenied"/>,
+    /// The explanation from the last ping when it returned <see cref="ApiKeyValidationResult.IpDenied"/>,
+    /// <see cref="ApiKeyValidationResult.Disabled"/> or <see cref="ApiKeyValidationResult.Throttled"/>,
     /// or <c>null</c>. Read from the cache only — call <see cref="ValidateAsync"/> first.
     /// </summary>
     string? GetDenialMessage(string? environmentName = null);
@@ -72,8 +85,8 @@ public interface IApiKeyValidationService
 /// <summary>
 /// Validates that the MCP server's API key matches Sitefinity's configured key
 /// by calling the /RestApi/mcp/ping endpoint. Caches Valid/InvalidKey for 5 minutes
-/// and Unreachable/IpDenied for 15 seconds per environment (an IP denial is usually fixed by an admin
-/// editing the allowlist, so it should clear quickly).
+/// and Unreachable/IpDenied/Disabled/Throttled for 15 seconds per environment (each is usually fixed by
+/// someone changing a setting, so it should clear quickly).
 /// </summary>
 public sealed class ApiKeyValidationService : IApiKeyValidationService
 {
@@ -106,9 +119,9 @@ public sealed class ApiKeyValidationService : IApiKeyValidationService
 
         var (result, ping, denialMessage) = await PingAsync(config, ct);
 
-        var ttl = result is ApiKeyValidationResult.Unreachable or ApiKeyValidationResult.IpDenied
-            ? UnreachableCacheDuration
-            : CacheDuration;
+        var ttl = result is ApiKeyValidationResult.Valid or ApiKeyValidationResult.InvalidKey
+            ? CacheDuration
+            : UnreachableCacheDuration;
         this._cache[name] = (result, ping?.Features, ping?.PluginVersion, denialMessage, DateTime.UtcNow.Add(ttl));
 
         return result;
@@ -173,6 +186,27 @@ public sealed class ApiKeyValidationService : IApiKeyValidationService
 
                 this._logger.LogDebug("API key validated for {Url}", config.Url);
                 return (ApiKeyValidationResult.Valid, await ReadPingAsync(response, config, ct), null);
+            }
+
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                var retry = response.Headers.RetryAfter?.Delta;
+                var wait = retry.HasValue ? $" for about {Math.Ceiling(retry.Value.TotalMinutes)} minute(s)" : string.Empty;
+                this._logger.LogWarning("Throttled by {Url} after repeated API key failures", config.Url);
+
+                return (ApiKeyValidationResult.Throttled, null,
+                    "API key mismatch, and Sitefinity has temporarily frozen this machine's address" + wait +
+                    " after repeated failed attempts (HTTP 429). Fix sitefinityApiKey in sitefinity-mcp.json to match " +
+                    "Sitefinity Admin > Advanced > McpSettings > API Key; a correct key is accepted immediately, even while frozen.");
+            }
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized && await response.IsMcpDisabledAsync(ct))
+            {
+                this._logger.LogWarning("MCP endpoints are disabled on {Url}", config.Url);
+
+                return (ApiKeyValidationResult.Disabled, null,
+                    "The MCP endpoints are switched off on this site (Sitefinity Admin > Advanced > McpSettings > Enabled). " +
+                    "Turn Enabled back on; if the site was started while it was off, recycle the app pool as well.");
             }
 
             if (response.StatusCode == HttpStatusCode.Forbidden)

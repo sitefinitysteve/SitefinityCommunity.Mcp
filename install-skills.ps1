@@ -57,8 +57,15 @@ if (-not (Test-Path $sourceDir)) {
     exit 1
 }
 
+# Skills that were merged or removed. Their folder stays in the repo for a few releases as a short
+# "retired" placeholder, because `npx skills update` replaces content but never deletes a skill.
+# This installer is never used to install them, and it removes any earlier copy (see below).
+$RetiredSkills = @(
+    'sitefinity-page-controls-map'   # merged into sitefinity-page-inspector
+)
+
 $skillFolders = Get-ChildItem -Path $sourceDir -Directory | Where-Object {
-    Test-Path (Join-Path $_.FullName "SKILL.md")
+    (Test-Path (Join-Path $_.FullName "SKILL.md")) -and ($RetiredSkills -notcontains $_.Name)
 }
 if ($skillFolders.Count -eq 0) {
     Write-Error "No skill folders with SKILL.md found in $sourceDir"
@@ -160,6 +167,28 @@ if (-not (Test-Path $canonicalRoot)) {
     New-Item -ItemType Directory -Path $canonicalRoot -Force | Out-Null
 }
 
+# Removes a skill folder or the link to one. Returns $true when something was removed.
+function Remove-SkillEntry {
+    param([string]$Path)
+
+    # Get-Item -Force also finds a broken link, which Test-Path reports as missing.
+    $existing = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $existing) {
+        return $false
+    }
+
+    if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        # A symlink/junction. Remove only the link: on Windows PowerShell 5.1,
+        # Remove-Item -Recurse follows it and empties the canonical copy it points at.
+        [IO.Directory]::Delete($Path)
+    } else {
+        # A real directory (a canonical copy, or the copy fallback from an earlier run).
+        Remove-Item -LiteralPath $Path -Recurse -Force
+    }
+
+    return $true
+}
+
 function Install-AgentLink {
     param([string]$AgentKey, [string]$SkillName, [string]$CanonicalSkillDir, [string]$RootDir)
 
@@ -169,9 +198,7 @@ function Install-AgentLink {
     }
 
     $linkPath = Join-Path $agentSkillsDir $SkillName
-    if (Test-Path $linkPath) {
-        Remove-Item $linkPath -Recurse -Force
-    }
+    Remove-SkillEntry -Path $linkPath | Out-Null
 
     # Prefer a directory symlink so updates to the canonical copy propagate to every agent.
     # On Windows this needs Developer Mode or admin; fall back to a plain copy if it fails.
@@ -181,6 +208,25 @@ function Install-AgentLink {
     } catch {
         Copy-Item -Path $CanonicalSkillDir -Destination $linkPath -Recurse -Force
         return "copied"
+    }
+}
+
+# --- Remove retired skills -------------------------------------------------
+# Agent links first (links of every known agent, not only the ones selected now), then the
+# canonical copy they point at.
+
+foreach ($retired in $RetiredSkills) {
+    $paths = @($AgentMap.Keys | ForEach-Object { Join-Path (Join-Path $rootDir $AgentMap[$_].Dir) $retired })
+    $paths += Join-Path $canonicalRoot $retired
+
+    foreach ($path in $paths) {
+        try {
+            if (Remove-SkillEntry -Path $path) {
+                Write-Host "REMOVED retired skill: $path" -ForegroundColor DarkYellow
+            }
+        } catch {
+            Write-Warning "Could not remove retired skill at $path — $_"
+        }
     }
 }
 

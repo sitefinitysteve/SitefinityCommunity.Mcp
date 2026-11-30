@@ -33,9 +33,7 @@ public static class PluginVersionAdvisor
         if (string.IsNullOrWhiteSpace(pluginVersion))
         {
             return "Site plugin is 3.5.0 or earlier (it predates version reporting). If tools fail with " +
-                   "404s, update the plugin: clone or pull github.com/sitefinitysteve/SitefinityCommunity.Mcp " +
-                   $"at tag v{server}, run .\\install-plugin.ps1 -Target \"<path to your Sitefinity web " +
-                   "project>\", rebuild the Sitefinity solution, then recycle the app pool.";
+                   $"404s, update the plugin: {UpdatePluginSteps(server)}";
         }
 
         var comparison = Compare(pluginVersion!, server);
@@ -64,11 +62,23 @@ public static class PluginVersionAdvisor
     public static string BuildPluginOlderMessage(string pluginVersion, string serverVersion)
     {
         return $"Site plugin v{pluginVersion} is older than the MCP server v{serverVersion}. To update: " +
-               "(1) get the matching plugin sources — clone or pull " +
-               $"github.com/sitefinitysteve/SitefinityCommunity.Mcp at tag v{serverVersion}; " +
-               "(2) run .\\install-plugin.ps1 -Target \"<path to your Sitefinity web project>\" (copies the " +
-               ".cs files and registers new ones in the .csproj); (3) rebuild the Sitefinity solution; " +
-               "(4) recycle the app pool. New endpoints 404 until this is done.";
+               "(1) run sitefinity-comm-mcp update-plugin --target \"<path to your Sitefinity web project>\" " +
+               "— this server carries the matching plugin sources, so it copies the .cs files and registers " +
+               "new ones in the .csproj (from a repo checkout at tag " +
+               $"v{serverVersion}, .\\install-plugin.ps1 -Target \"<path>\" does the same); " +
+               "(2) rebuild the Sitefinity solution; (3) recycle the app pool. New endpoints 404 until this is done.";
+    }
+
+    /// <summary>
+    /// The plugin-update steps in one sentence. The CLI route comes first because this server binary
+    /// embeds the plugin sources for its own version, so it can never install a mismatched set.
+    /// </summary>
+    /// <param name="serverVersion">Version of this MCP server.</param>
+    private static string UpdatePluginSteps(string serverVersion)
+    {
+        return "run sitefinity-comm-mcp update-plugin --target \"<path to your Sitefinity web project>\" " +
+               $"(or, from a repo checkout at tag v{serverVersion}, .\\install-plugin.ps1 -Target \"<path>\"), " +
+               "rebuild the Sitefinity solution, then recycle the app pool.";
     }
 
     /// <summary>
@@ -85,9 +95,7 @@ public static class PluginVersionAdvisor
             : $"plugin v{pluginVersion}, MCP server v{server}";
 
         return $"The {endpoint} endpoint returned 404 — the installed Sitefinity plugin is out of date " +
-               $"({versions}). Pull github.com/sitefinitysteve/SitefinityCommunity.Mcp at tag v{server}, run " +
-               ".\\install-plugin.ps1 -Target \"<path to your Sitefinity web project>\", rebuild the " +
-               "Sitefinity solution, then recycle the app pool.";
+               $"({versions}). To update, {UpdatePluginSteps(server)}";
     }
 
     /// <summary>

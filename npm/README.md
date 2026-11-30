@@ -10,7 +10,7 @@ A community project — not affiliated with or endorsed by Progress Software.
 npm install -g sitefinity-comm-mcp
 ```
 
-No .NET required. The package downloads a self-contained binary for your platform (Windows x64, Linux x64, macOS x64/arm64).
+No .NET required. The package downloads a self-contained binary for your platform (Windows x64/arm64, Linux x64/arm64, macOS x64/arm64).
 
 ## Quick start
 
@@ -71,20 +71,23 @@ Or by hand in `.mcp.json`:
 
 | Area | Tools |
 |---|---|
-| **Logs** | Read and regex-search error/trace logs — bounded and streamed, safe on large production log sets |
+| **Logs** | Read and regex-search error/trace logs (and the MCP request audit log) — bounded and streamed, safe on large production log sets |
+| **Incidents** | One call correlates Sitefinity logs, the IIS access log, the Windows event logs and HTTPERR around a moment, searches them, or finds likely crash moments on its own |
+| **Background work** | Scheduler status (running and failed tasks) and search index health: freshness, document counts, last reindex |
 | **Configuration** | Dump any config section (overrides-only by default), full-text search across all Advanced Settings |
 | **Pages & widgets** | Page details, widget trees in render order, per-widget properties |
 | **Content** | Module Builder types and fields, live content queries, templates, taxonomies |
 | **Forms** | Form definitions and paged, searchable submissions |
-| **Diagnostics** | Site info, modules, routes, effective permissions, where-used reverse lookup, health status |
+| **Diagnostics** | Site info, modules, routes, effective permissions, where-used reverse lookup, health status and a server/plugin version check |
 
-Structured output (MCP `structuredContent` + published schemas) on all data tools. Multi-environment: every tool takes an optional `environment` parameter (dev / staging / prod).
+Structured output (MCP `structuredContent` + published schemas) on most data tools. Multi-environment: every tool takes an optional `environment` parameter (dev / staging / prod).
 
 ## Safety by design
 
 - **Read-only by default.** The only write tools (cache clear, app recycle) require explicit opt-in on *both* the server config and the Sitefinity admin, and are always refused for prod-named environments.
 - **Secrets never reach the model.** Credential-shaped values — keys, passwords, connection strings, tokens, encrypted `[SecretData]` properties — are unconditionally redacted on the Sitefinity side before transit, in every environment, with no override flag.
-- **Authenticated.** Every plugin endpoint requires a shared API key, validated proactively.
+- **Authenticated.** Every plugin endpoint requires a shared API key, validated proactively, compared in constant time and brute-force throttled per address.
+- **Lockable.** Every capability can be switched off by a Sitefinity administrator, access can be limited to an IP allowlist, and every request is written to an audit log (`McpAudit.log`).
 
 ## Documentation
 

@@ -2,17 +2,15 @@
 name: sitefinity-debloat-repo
 description: >-
   Stop committing build artifacts (bin/, AdminApp/, packages/, DB backups) in a Sitefinity /
-  .NET Framework repo and turn them into reproducible build artifacts — NuGet restore from public
-  nuget.org, AdminApp mirrored from its content package, custom DLLs referenced copy-local — then
-  optionally purge the historical bloat from git with git-filter-repo. Use this WHENEVER a
-  Sitefinity repo checks bin/ or AdminApp/ into git, when .git or a clone is huge/bloated, when
-  someone wants a smaller repo or a reproducible Sitefinity build, when reconciling Sitefinity
-  assembly versions after a PM-console / upgrade-tool upgrade (csproj vs packages.config vs
-  web.config binding redirects), when a clean restore fails because Telerik/Sitefinity packages
-  "can't be found", or when the site throws a PreAppStart "Could not load file or assembly … the
-  located assembly's manifest definition does not match" YSOD. Also covers migrating off the
-  legacy authenticated nuget.sitefinity.com feed to public nuget.org and vendoring delisted
-  third-party packages. Sitefinity is the Telerik/Progress CMS on .NET Framework 4.x.
+  .NET Framework repo and make them reproducible — NuGet restore from public nuget.org, AdminApp
+  mirrored from its content package, custom DLLs referenced copy-local — then optionally purge the
+  history with git-filter-repo. Use when a Sitefinity repo commits bin/ or AdminApp/, when .git or
+  a clone is huge, when someone wants a reproducible Sitefinity build, when reconciling csproj vs
+  packages.config vs web.config versions after an upgrade, when a clean restore can't find
+  Telerik/Sitefinity packages, or when moving off the legacy nuget.sitefinity.com feed. For an
+  assembly-binding YSOD on its own ("Could not load file or assembly", manifest mismatch), use
+  sitefinity-binding-doctor instead; come here only when that YSOD is caused by de-bloating or an
+  upgrade's version drift.
 ---
 
 # De-bloat a Sitefinity repo (no committed `bin`)

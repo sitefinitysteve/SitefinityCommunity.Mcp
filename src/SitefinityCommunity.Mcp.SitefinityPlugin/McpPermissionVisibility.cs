@@ -7,6 +7,11 @@
 // without a Sitefinity runtime.
 // ============================================================================
 
+#if NET
+// Only the MCP test project (nullable enabled) defines NET; .NET Framework builds skip this block.
+#nullable disable
+#endif
+
 using System;
 using System.Collections.Generic;
 

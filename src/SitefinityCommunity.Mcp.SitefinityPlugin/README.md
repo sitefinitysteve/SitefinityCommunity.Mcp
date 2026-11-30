@@ -44,9 +44,11 @@ SitefinityWebApp/
 │           ├── McpContentService.cs
 │           ├── McpFormsService.cs
 │           ├── McpConfigService.cs
+│           ├── McpSettingsSearchService.cs
 │           ├── McpWhereUsedService.cs
 │           ├── McpPermissionsService.cs
 │           ├── McpPermissionVisibility.cs
+│           ├── McpIpAccess.cs
 │           ├── McpSystemLogService.cs
 │           ├── McpTasksService.cs
 │           └── McpMaintenanceService.cs
@@ -68,16 +70,17 @@ That's it — this registers the config section and all ServiceStack endpoints.
 
 > **Keep the plugin in step with the MCP server.** `/mcp/ping` reports this plugin drop's version
 > (`McpPluginInfo.Version` in `McpServicePlugin.cs`), and `sitefinity_check_status` compares it with the
-> MCP server's own version and prints the fix when they differ. After upgrading the MCP server, re-run
-> `install-plugin.ps1 -Target "<your Sitefinity web project>"` from the matching repo tag — it copies
-> the `.cs` files **and registers any new ones in the `.csproj`** — then rebuild the solution and
-> recycle the app pool. New endpoints answer 404 until you do.
+> MCP server's own version and prints the fix when they differ. After upgrading the MCP server, run
+> `sitefinity-comm-mcp update-plugin --target "<your Sitefinity web project>"` (the server carries the
+> matching plugin sources; `install-plugin.ps1 -Target` from the matching repo tag does the same) — it
+> copies the `.cs` files, **registers any new ones in the `.csproj`** and removes files a newer plugin no
+> longer ships — then rebuild the solution and recycle the app pool. New endpoints answer 404 until you do.
 
 ### 3. Configure API key in Sitefinity admin
 
 1. Go to **Administration → Settings → Advanced → McpSettings**
 2. Set the **API Key** (must match `sitefinityApiKey` in your `sitefinity-mcp.json`)
-3. **Enabled** is `true` by default — set to `false` to disable endpoints
+3. Set **Enabled** to `true` — it is `false` by default, so a fresh install exposes nothing until you turn it on. If the site started while it was off, recycle the app pool after enabling it (the endpoints are registered at startup)
 4. **Allow Write Operations** is `false` by default. Enable it only if you want the MCP server to be able to clear caches or recycle this instance (`/mcp/cache/clear`, `/mcp/app/recycle`). Leave OFF on production.
 
 ### 3b. Turn individual capabilities off (optional)
@@ -172,21 +175,29 @@ Should return a JSON array of log files.
 |-------|--------|-------------|
 | `/mcp/ping` | GET | Lightweight key validation (returns `{ status: "ok", features: { ... } }`). Never blocked by a capability toggle |
 | `/mcp/logs` | GET | List all log files |
-| `/mcp/logs/{FileName}` | GET | Read a log file |
-| `/mcp/logs/search` | POST | Search logs with regex |
-| `/mcp/logs/last-error` | GET | Most recent error entry |
+| `/mcp/logs/{FileName}` | GET | Read the end of a log file (optional `TailBytes`, default and max 16 MB; optional `MaxLines`). Secret-redacted |
+| `/mcp/logs/search` | POST | Search logs with regex. Each line is secret-redacted **before** matching; an invalid pattern is a 400 |
+| `/mcp/logs/last-error` | GET | Most recent error entry (secret-redacted) |
 | `/mcp/site-info` | GET | Sitefinity version, .NET version, project name, languages, multisite |
 | `/mcp/modules` | GET | All installed modules with type, status, startup type |
 | `/mcp/dynamic-types` | GET | Module Builder types grouped by module |
 | `/mcp/dynamic-types/{TypeFullName}/fields` | GET | Field definitions for a specific dynamic type |
-| `/mcp/routes` | GET | Combined page + API routes (backward compat) |
-| `/mcp/page-routes` | GET | CMS page routes via Sitemap API (cached, fast). Includes URL evaluation warnings |
+| `/mcp/modules/{ModuleName}/structure` | GET | Full module tree: nested parent/child types with fields and CLR type hints |
+| `/mcp/page-routes` | GET | The current site's frontend page routes with published/draft state; deleted pages excluded |
 | `/mcp/api-routes` | GET | ServiceStack API routes and OData entity sets |
-| `/mcp/page-details?PageIdentifier={id}` | GET | Full page detail: metadata, template, all widgets with configured properties. Accepts Guid, URL path, slug, or title |
+| `/mcp/page-details?PageIdentifier={id}` | GET | Full page detail: metadata, template, all widgets with configured properties (secret-redacted). Accepts Guid, URL path, slug, or title |
+| `/mcp/widgets/{WidgetId}/properties?PageIdentifier={id}` | GET | One widget's full Level 1 + Level 2 properties (secret-redacted) |
+| `/mcp/page-widget-tree?PageIdentifier={id}` | GET | Widgets in render order with nested placeholders and merged properties (secret-redacted); optional `IncludeLayoutControls` |
+| `/mcp/content?TypeFullName={type}` | GET | Content items of a type (Id, title, URL name, status, dates — no field values); optional `Take`, `Skip` |
+| `/mcp/templates` | GET | Page templates (MVC and WebForms) |
+| `/mcp/taxonomies` | GET | Classifications with their top-level taxa |
+| `/mcp/forms` | GET | All forms with metadata counts |
+| `/mcp/forms/{FormIdentifier}/fields` | GET | Field definitions for a form; optional `Debug=true` for a (redacted) raw property dump |
+| `/mcp/forms/{FormIdentifier}/responses` | GET | Paged, secret-redacted submissions; optional `SearchTerm` (matched after redaction; scans at most the newest 10,000 entries / 20 s). Blocked when **Forms > Allow Responses** is off |
 | `/mcp/config` | GET | List registered configuration section names |
 | `/mcp/config/{SectionName}` | GET | Flattened, **redacted** dump of a config section. Returns **overrides only** by default (defaults pruned); optional `IncludeDefaults`, `PathFilter`, `MaxEntries` (default 500, max 5000). Keys / passwords / connection strings / `[SecretData]` values are **always** withheld (no flag reveals them, in any environment) |
 | `/mcp/settings/search` | GET | Full-text search over the backend `advanced-settings-search` Lucene index (requires `Query`; optional `Take`, default 25, max 100). Returns caption/path/section per hit, secret-redacted; reports `IndexAvailable: false` with enablement guidance when the index is disabled or missing |
-| `/mcp/where-used?Query={x}` | GET | Reverse lookup of a widget type / content item / template across pages and templates |
+| `/mcp/where-used?Query={x}` | GET | Reverse lookup of a widget type / content item / template across pages and templates (property values are matched after redaction) |
 | `/mcp/permissions?Identifier={x}` | GET | Effective per-role permissions on a page (or content item via `TypeFullName`) |
 | `/mcp/incident-window` | GET | Incident forensics across Sitefinity logs, the IIS W3C access log, the Windows Application + System event logs, and HTTPERR. Three modes: `Center` → correlated window (`WindowMinutes`, default 15, max 120); `Query` only → search over `LookbackHours` (default 72, max 336); neither → candidate crash moments over `LookbackHours`. Optional `Sources` (`sitefinity,iis,eventlog,httperr`). See the prerequisites below |
 | `/mcp/scheduled-tasks` | GET | Scheduler snapshot: **RunningNow** (genuinely running tasks — `Name`, item name, `StartedUtc`/`StartedLocal`, `RunningForSeconds`, `IsSearchIndexRebuild` + `IndexName`, progress; cap 25; a row must have `IsRunning` **and** scheduler status `Started`, since `IsRunning` alone stays set on failed and pending rows) and **Failed** (rows whose status is `Failed`, newest first — `ScheduledForUtc`/`Local`, `ExecutedOnUtc`/`Local`, status message; cap 10). Both are bounded status-filtered queries — the scheduled-task store is never enumerated, and successfully completed rows are not returned (the scheduler deletes them) |

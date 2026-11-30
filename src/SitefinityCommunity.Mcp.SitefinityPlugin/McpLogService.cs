@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Hosting;
 
@@ -28,6 +29,15 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
         /// <summary>Hard ceiling on matches, even when the request asks for more.</summary>
         private const int MaxMatchesCeiling = 1000;
+
+        /// <summary>
+        /// Most a single read returns from the end of a file. Production logs run to hundreds of
+        /// megabytes; the MCP server only ever shows the newest entries.
+        /// </summary>
+        private const int MaxTailBytes = 16 * 1024 * 1024;
+
+        /// <summary>How far back <c>last-error</c> looks for the final entry.</summary>
+        private const int LastErrorTailBytes = 2 * 1024 * 1024;
 
         /// <summary>
         /// GET /RestApi/mcp/logs — List all log files with metadata.
@@ -68,25 +78,23 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 throw HttpError.NotFound("Log file not found: " + request.FileName);
             }
 
+            var tailBytes = request.TailBytes > 0 ? Math.Min(request.TailBytes, MaxTailBytes) : MaxTailBytes;
+            string content;
+
             using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (var reader = new StreamReader(stream))
             {
-                if (request.MaxLines > 0)
-                {
-                    var lines = new List<string>();
-                    string line;
-                    while ((line = reader.ReadLine()) != null)
-                    {
-                        lines.Add(line);
-                    }
-
-                    // Return last N lines
-                    var skip = Math.Max(0, lines.Count - request.MaxLines);
-                    return string.Join("\n", lines.Skip(skip));
-                }
-
-                return reader.ReadToEnd();
+                content = ReadTail(stream, tailBytes);
             }
+
+            if (request.MaxLines > 0)
+            {
+                var lines = content.Split('\n');
+                var skip = Math.Max(0, lines.Length - request.MaxLines);
+                content = string.Join("\n", lines.Skip(skip));
+            }
+
+            // Always redact: a raw secret in the LLM context is a leak. No opt-out, even on dev.
+            return McpSecretRedactor.Redact(content);
         }
 
         /// <summary>
@@ -112,7 +120,16 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 regexOptions |= RegexOptions.IgnoreCase;
             }
 
-            var regex = new Regex(request.Pattern, regexOptions, TimeSpan.FromSeconds(5));
+            Regex regex;
+
+            try
+            {
+                regex = new Regex(request.Pattern, regexOptions, TimeSpan.FromSeconds(5));
+            }
+            catch (ArgumentException ex)
+            {
+                throw HttpError.BadRequest("Invalid regex pattern: " + ex.Message);
+            }
             var contextLines = Math.Max(0, Math.Min(request.ContextLines, 10));
 
             var cap = request.MaxMatches > 0
@@ -147,6 +164,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 catch (IOException)
                 {
                     // File may be locked by Sitefinity — skip it
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    throw HttpError.BadRequest("The pattern took too long on a single line (5s regex timeout). Simplify it, e.g. avoid nested quantifiers.");
                 }
             }
 
@@ -184,25 +205,63 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 return "No Error.log found.";
             }
 
-            using (var stream = new FileStream(errorLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (var reader = new StreamReader(stream))
-            {
-                var content = reader.ReadToEnd();
-                var separator = "----------------------------------------";
-                var blocks = content.Split(new[] { separator }, StringSplitOptions.RemoveEmptyEntries);
+            string content;
 
-                // Return the last non-empty block
-                for (var i = blocks.Length - 1; i >= 0; i--)
+            using (var stream = new FileStream(errorLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                content = ReadTail(stream, LastErrorTailBytes);
+            }
+
+            var separator = "----------------------------------------";
+            var blocks = content.Split(new[] { separator }, StringSplitOptions.RemoveEmptyEntries);
+
+            // Return the last non-empty block
+            for (var i = blocks.Length - 1; i >= 0; i--)
+            {
+                var trimmed = blocks[i].Trim();
+                if (!string.IsNullOrEmpty(trimmed))
                 {
-                    var trimmed = blocks[i].Trim();
-                    if (!string.IsNullOrEmpty(trimmed))
-                    {
-                        return trimmed;
-                    }
+                    return McpSecretRedactor.Redact(trimmed);
+                }
+            }
+
+            return "Error.log is empty.";
+        }
+
+        /// <summary>
+        /// Returns the last <paramref name="maxBytes"/> of the stream as text. When the read starts
+        /// mid-file the partial first line is dropped; a newline byte never occurs inside a UTF-8
+        /// multi-byte sequence, so cutting there never splits a character.
+        /// </summary>
+        private static string ReadTail(Stream stream, int maxBytes)
+        {
+            if (stream.Length <= maxBytes)
+            {
+                using (var reader = new StreamReader(stream, Encoding.UTF8, true, 4096, true))
+                {
+                    return reader.ReadToEnd();
+                }
+            }
+
+            stream.Seek(-maxBytes, SeekOrigin.End);
+            var buffer = new byte[maxBytes];
+            var read = 0;
+
+            while (read < maxBytes)
+            {
+                var n = stream.Read(buffer, read, maxBytes - read);
+
+                if (n == 0)
+                {
+                    break;
                 }
 
-                return "Error.log is empty.";
+                read += n;
             }
+
+            var start = Array.IndexOf(buffer, (byte)'\n', 0, read);
+            start = start < 0 ? 0 : start + 1;
+            return Encoding.UTF8.GetString(buffer, start, read - start);
         }
 
         /// <summary>
@@ -224,25 +283,41 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 {
                     lineNumber++;
 
-                    // Feed this line as after-context to any recent match still collecting it.
+                    // Feed this line (redacted) as after-context to any recent match still collecting it.
                     for (var p = pendingAfter.Count - 1; p >= 0; p--)
                     {
-                        pendingAfter[p].ContextAfter.Add(line);
+                        pendingAfter[p].ContextAfter.Add(McpSecretRedactor.Redact(line));
                         if (pendingAfter[p].ContextAfter.Count >= contextLines)
                         {
                             pendingAfter.RemoveAt(p);
                         }
                     }
 
+                    // A line counts as a match only if it still matches AFTER redaction, so a caller
+                    // can't probe a redacted secret one regex at a time. The raw test runs first as a
+                    // cheap filter: redaction only replaces text with "[REDACTED...]", so a line that
+                    // fails raw can only match afterwards by matching the marker itself. Redacting
+                    // every line up front made a no-match search over a large log set run for minutes.
+                    string redacted = null;
+
                     if (regex.IsMatch(line))
+                    {
+                        redacted = McpSecretRedactor.Redact(line);
+                    }
+
+                    if (redacted != null && regex.IsMatch(redacted))
                     {
                         var result = new McpSearchResult
                         {
                             FileName = file.Name,
                             LineNumber = lineNumber,
-                            MatchedLine = line
+                            MatchedLine = redacted
                         };
-                        result.ContextBefore.AddRange(before);
+
+                        foreach (var previous in before)
+                        {
+                            result.ContextBefore.Add(McpSecretRedactor.Redact(previous));
+                        }
                         results.Add(result);
 
                         if (contextLines > 0)

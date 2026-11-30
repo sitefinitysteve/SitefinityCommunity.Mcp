@@ -502,10 +502,9 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                     }
                     else
                     {
-                        // content (Guid) and property (arbitrary substring) both scan property VALUES.
-                        var hit = values.FirstOrDefault(kv =>
-                            !string.IsNullOrEmpty(kv.Value) &&
-                            kv.Value.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0);
+                        // content (Guid) and property (arbitrary substring) both scan property VALUES,
+                        // matched AFTER redaction so the search can't confirm a hidden secret.
+                        var hit = FindRedactedMatch(values, needle);
 
                         if (!string.IsNullOrEmpty(hit.Key))
                         {
@@ -600,6 +599,35 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
             response.Usages.Add(item);
             return true;
+        }
+
+        /// <summary>
+        /// The first property whose value contains <paramref name="needle"/> once redacted, with the
+        /// redacted value. Matching after redaction is the same rule as form-response search: a
+        /// credential-named property never matches, and a secret the scanner hides can't be probed
+        /// for one guess at a time. Only values that contain the needle raw are redacted, which keeps
+        /// a whole-site scan cheap (redaction never adds text, so it can't create a match).
+        /// </summary>
+        private static KeyValuePair<string, string> FindRedactedMatch(Dictionary<string, string> values, string needle)
+        {
+            foreach (var kv in values)
+            {
+                if (string.IsNullOrEmpty(kv.Value)
+                    || kv.Value.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0
+                    || McpSecretRedactor.IsDeniedKey(kv.Key))
+                {
+                    continue;
+                }
+
+                var redacted = McpSecretRedactor.Redact(kv.Value);
+
+                if (redacted.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new KeyValuePair<string, string>(kv.Key, redacted);
+                }
+            }
+
+            return default(KeyValuePair<string, string>);
         }
 
         /// <summary>

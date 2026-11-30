@@ -21,6 +21,12 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
     {
         public string FileName { get; set; }
         public int MaxLines { get; set; }
+
+        /// <summary>
+        /// Read at most this many bytes from the end of the file (0 = the plugin's default cap).
+        /// Sent by MCP server 3.9.1 and later.
+        /// </summary>
+        public int TailBytes { get; set; }
     }
 
     [Route("/mcp/logs/search", "POST")]

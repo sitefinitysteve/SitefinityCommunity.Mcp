@@ -18,7 +18,7 @@ Sitefinity spans a decade of releases and two entirely different rendering stack
    ```
 3. **Confirm the .NET target** in the `.csproj` (`<TargetFrameworkVersion>v4.8</TargetFrameworkVersion>` or `<TargetFramework>net48</TargetFramework>`).
 
-**Gotcha: these skills assume net48 + MVC/Feather widgets (`MvcControllerProxy`), NOT the Sitefinity ASP.NET Core renderer / decoupled ("Sitefinity Core") frontend.** Sitefinity has two live rendering stacks (WebForms is deprecated and only appears as legacy rows): the classic in-process MVC/Feather stack this skill set covers, and the ASP.NET Core Renderer, a separate .NET (Core) web app (`Progress.Sitefinity.Renderer` NuGet) that reads pages over the REST/OData layout API and renders its own widget model. Tell them apart before you touch anything: a Core page or template has a non-NULL `renderer` column on `sf_page_data` / `sf_page_templates` (the backend's own `AdminApp` value also appears there; classic pages are NULL), Core widget rows use different `object_type` values than `MvcControllerProxy`, and the solution contains a second web project referencing `Progress.Sitefinity.Renderer`. **There is no verified Core-renderer skill in this set yet** - do not apply the MVC widget, designer-attribute, page-controls, or page-surgery recipes to a Core page; say so and work from the official Core renderer docs instead. The two stacks are not interchangeable: if the project targets the Core renderer, the guidance here and in the companion skills does NOT transfer - call that out explicitly rather than applying MVC recipes to a Core site.
+**Gotcha: these skills assume net48 + MVC/Feather widgets (`MvcControllerProxy`), NOT the Sitefinity ASP.NET Core renderer / decoupled ("Sitefinity Core") frontend.** Sitefinity has two live rendering stacks (WebForms is deprecated and only appears as legacy rows): the classic in-process MVC/Feather stack this skill set covers, and the ASP.NET Core Renderer, a separate .NET (Core) web app (`Progress.Sitefinity.Renderer` NuGet) that reads pages over the REST/OData layout API and renders its own widget model. Tell them apart before you touch anything: a Core page or template has a non-NULL `renderer` column on `sf_page_data` / `sf_page_templates` (the backend's own `AdminApp` value also appears there; classic pages are NULL), Core widget rows use different `object_type` values than `MvcControllerProxy`, and the solution contains a second web project referencing `Progress.Sitefinity.Renderer`. **There is no verified Core-renderer skill in this set yet** - do not apply the MVC widget, page-inspector, or page-surgery recipes to a Core page; say so and work from the official Core renderer docs instead. (`sitefinity-designer-attributes` is the exception: the attribute set is shared by both renderers, and the few Core-only attributes are flagged per attribute there.) The two stacks are not interchangeable: if the project targets the Core renderer, the guidance here and in the companion skills does NOT transfer - call that out explicitly rather than applying MVC recipes to a Core site.
 
 **Version-specific behavior is real.** Designer attribute availability grows release to release, SDK package versions differ, and lifecycle internals get reworked. When you ask a docs question or reason about an API, **state the version you are on** so the answer is scoped correctly. When in doubt about a specific attribute or overload, verify it exists in that project's assemblies before relying on it.
 
@@ -55,9 +55,26 @@ Widgets are plain ASP.NET MVC controllers registered into the page-editor toolbo
 Do not declare a Sitefinity change finished until you have proven it:
 
 - **Build the solution** - these projects need **msbuild**, not `dotnet build` (see `sitefinity-cli-build`).
-- **For page / widget changes, inspect the actual persisted state** rather than trusting the code: MCP `sitefinity_get_page_widget_tree` and `sitefinity_get_widget_properties`, or the verified SQL in `sitefinity-page-inspector` / `sitefinity-page-controls-map`.
+- **For page / widget changes, inspect the actual persisted state** rather than trusting the code: MCP `sitefinity_get_page_widget_tree` and `sitefinity_get_widget_properties`, or the verified SQL in `sitefinity-page-inspector`.
 - **Check the error log** for startup and runtime failures: MCP `sitefinity_read_log_file` (defaults to Error.log), or `App_Data/Sitefinity/Logs/Error.log` on disk.
 - **Remember the app restarts** after any `bin/` or `web.config` change, and **Sitefinity startup is slow (30-90s)** after a recycle - a blank or "Please wait" response often just means it is still booting, not that your change failed.
+
+## Which MCP tool answers which question
+
+When the SitefinityCommunity MCP server is connected, ask the live site instead of guessing. Every value it returns is secret-redacted; it never writes unless both its config and the Sitefinity admin allow it.
+
+| Question | Tool |
+|---|---|
+| Is the site up? Does the installed plugin match the server? Why is every tool failing? | `sitefinity_check_status` |
+| What went wrong? (latest exceptions, a specific error) | `sitefinity_read_log_file` (no arguments = newest Error.log entries), `sitefinity_search_logs` |
+| What happened at 3pm / during the outage / why did the app pool die? | `sitefinity_investigate_incident` - see `sitefinity-incident-triage` |
+| Is a scheduled task stuck or failing? Is search stale? | `sitefinity_get_scheduled_task_status`, `sitefinity_list_search_indexes` |
+| Is it safe to rename/delete this widget, item or template? | `sitefinity_where_used` |
+| Who can see this page or item? | `sitefinity_get_permissions` |
+| Where is the setting for X? What is it set to? | `sitefinity_search_settings`, then `sitefinity_get_config_section` |
+| What is on this page, in what order, with which settings? | `sitefinity_get_page_widget_tree`, `sitefinity_get_widget_properties` |
+| What does this Module Builder type look like? | `sitefinity_get_module_structure`, `sitefinity_get_type_fields` |
+| Stale output after a deploy? | `sitefinity_clear_cache` - only when the user asks; it is a write and is gated on both sides |
 
 ## Skill router
 
@@ -66,20 +83,20 @@ Do not declare a Sitefinity change finished until you have proven it:
 | **sitefinity-best-practices** | (this skill) Starting any task, unsure which skill applies, need general MVC guidance or a data-access decision, or verifying versions. |
 | **sitefinity-widget-expert** | Developing, reviewing, or troubleshooting MVC widgets - controller structure, routing and page titles, property persistence, views, script/CSS loading, custom designer views, toolbox icons. |
 | **sitefinity-designer-attributes** | Building or configuring a widget's designer property editor - field types, sections, conditional visibility, content selectors, `LinkModel`, `TableView`, choices. |
-| **sitefinity-adminapp-extensions** | Extending the Sitefinity admin backend UI with Angular custom field editors (overriding admin-app fields with your own components). |
+| **sitefinity-adminapp-extensions** | Extending the Sitefinity admin backend UI (the Angular AdminApp) with an extensions bundle - custom field editors for content types and widget designers, custom commands, grid columns, item lifecycle hooks, field-change bindings, rich-text toolbar items, whole-designer overrides, notifications, themes, tree nodes, DAM providers. |
 | **sitefinity-servicestack-api** | Building JSON APIs inside Sitefinity with ServiceStack - the `/RestApi` prefix, Sitefinity-identity auth, and `DateTime`/ISO serialization pitfalls. |
 | **sitefinity-odata-services** | Reading/querying existing content over the built-in default OData web service at `/api/default` - `sfhelp` discovery, `$filter`/`$expand`/`$select`/paging, exposing types, access levels. Zero-code content API. |
 | **sitefinity-vue3-vite8-guide** | Adding or troubleshooting a Vue 3 + Vite 8 (Rolldown) + Tailwind v4 + shadcn-vue frontend on the classic MVC renderer - data-island widgets, design-mode mounting, search indexing, HMR. Not for the Core Renderer. |
 | **sitefinity-react-vite8-guide** | The React 19 counterpart on the same classic MVC stack - React root lifecycle inside the page editor, `mountWidget` + error boundary with a pluggable reporting sink, hashed-entry chunk loading, migrating widgets from Vue. Not for the Core Renderer. |
 | **sitefinity-api-helpers** | Writing or reviewing Sitefinity C# and you need the right built-in helper - UI time-zone conversion (`ToSitefinityUITime`), `GetValue`/`SetValue`, `GetRelatedItems`, lifecycle (`GetLive`/`Publish`), media URLs, identity and permission checks, elevated privilege, design/preview/index mode. Verified 15.4 signatures. |
 | **sitefinity-database-structure** | Understanding or querying Sitefinity tables directly - page composition, content lifecycle (Master/Temp/Live), drafts, versioning, templates, Module Builder / `dynmc_` tables, URL storage. The full DB reference. |
-| **sitefinity-page-controls-map** | Fast lookup of how widgets + properties are stored (`sf_object_data` + `sf_control_properties`), the two-level hierarchy, `SiblingId` render ordering, ready-to-use read SQL. |
-| **sitefinity-page-inspector** | Inspecting pages read-only - what widgets are on a page, reading widget property values, troubleshooting composition via MCP tools and verified SQL. |
+| **sitefinity-page-inspector** | Inspecting pages read-only - what widgets are on a page and in what order, widget property values, how widgets and properties are stored (`sf_object_data` + `sf_control_properties`, the two-level hierarchy, `SiblingId`), via MCP tools and verified read SQL. |
 | **sitefinity-page-surgery** | Writing migration CODE that changes pages - switch templates, add/remove/reorder widgets, swap a controller, rewrite property values (gated `PageManager` endpoints, never LLM DB writes). |
 | **sitefinity-poco-generator** | Generating a strongly-typed C# POCO from a Module Builder dynamic content type, with a `DynamicContent` hydration constructor. |
 | **sitefinity-dynamic-content-sql** | Getting Module Builder content OUT of the database as flat rows - reports, Power BI, audits, migration inventories. How a dynamic type is physically stored, how to resolve its (mangled) tables from metadata, publication-state rules, and a verified generator that emits a SELECT / stored procedure / view per type with JSON columns, plus the C# row class for it. Read-only. |
 | **sitefinity-binding-doctor** | Diagnosing/fixing assembly-binding YSODs - "Could not load file or assembly", manifest-definition mismatches, out-of-sync `bindingRedirect` entries. |
 | **sitefinity-cli-build** | Building, testing, and packaging the solution from the command line - msbuild-based `build.ps1`/`test.ps1` wrapped as npm scripts, deployment bundling. |
+| **sitefinity-incident-triage** | A live site is erroring, slow, or went down - a fixed order of MCP calls (status, logs, incident correlation, scheduler, search) and how to read what they return. |
 | **sitefinity-debloat-repo** | A repo that commits `bin/`, `AdminApp/`, `packages/`, or DB backups - turning them into reproducible NuGet-restored artifacts, shrinking `.git`, reconciling assembly versions after an upgrade. |
 
 ## Things every Sitefinity developer should just know (verified in the 15.4 source)
@@ -109,4 +126,4 @@ Facts that are not in any tutorial, each read from the decompiled 15.4.8636 asse
 - **App pool restarts on `web.config` / `bin/` changes.** Any assembly swap or config edit recycles the app; expect the 30-90s cold start before the site responds.
 - **Backend vs frontend routing.** `/Sitefinity` is the admin backend; frontend pages resolve through Sitefinity's own routing off page nodes in the database - a URL that "should" exist may simply not be a published page.
 - **Output cache can mask changes.** If a page looks stale after a code or content change, output caching (or a CDN in front) may be serving an old render - check cache settings before assuming your change didn't take.
-- **The Lucene search indexer does not execute JavaScript.** Client-rendered widgets (Vue data islands, etc.) are invisible to search unless you also emit server-side HTML during indexing - see `sitefinity-vue3-vite8-guide` and the `Util.IsIndexingMode` pattern.
+- **The Lucene search indexer does not execute JavaScript.** Client-rendered widgets (Vue or React data islands) are invisible to search unless you also emit server-side HTML during indexing (`Page.Items["IsInIndexMode"]`) - see `sitefinity-vue3-vite8-guide` / `sitefinity-react-vite8-guide`.

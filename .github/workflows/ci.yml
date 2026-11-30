@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet build SitefinityCommunity.Mcp.slnx -c Release
+
+      - name: Unit tests
+        run: dotnet test tests/SitefinityCommunity.Mcp.Tests -c Release --no-build --filter "Category=Unit"
+
+      # AGENTS.md is CLAUDE.md with the agent's name swapped. Regenerate it whenever CLAUDE.md changes:
+      #   sed 's/Claude Code/Codex/g; s/CLAUDE\.md/AGENTS.md/g; s/Claude reads/Codex reads/g; s/Claude uses/Codex uses/g' CLAUDE.md > AGENTS.md
+      - name: AGENTS.md matches CLAUDE.md
+        run: |
+          sed 's/Claude Code/Codex/g; s/CLAUDE\.md/AGENTS.md/g; s/Claude reads/Codex reads/g; s/Claude uses/Codex uses/g' CLAUDE.md | tr -d '\r' > /tmp/expected-agents.md
+          if ! diff -q /tmp/expected-agents.md <(tr -d '\r' < AGENTS.md) > /dev/null; then
+            echo "::error::AGENTS.md is out of sync with CLAUDE.md. Regenerate it (command in ci.yml)."
+            diff /tmp/expected-agents.md <(tr -d '\r' < AGENTS.md) | head -40
+            exit 1
+          fi
+
+      # The version lives in four places and a stale one makes a current plugin look out of date.
+      - name: Version consistency
+        run: |
+          csproj=$(grep -oP '(?<=<Version>)[^<]+' src/SitefinityCommunity.Mcp/SitefinityCommunity.Mcp.csproj)
+          npm=$(grep -oP '(?<="version": ")[^"]+' npm/package.json)
+          plugin=$(grep -oP '(?<=public const string Version = ")[^"]+' src/SitefinityCommunity.Mcp.SitefinityPlugin/McpServicePlugin.cs)
+          changelog=$(grep -oP '(?<=^## \[)[0-9][^]]*' CHANGELOG.md | head -1)
+          echo "csproj=$csproj npm=$npm plugin=$plugin changelog=$changelog"
+          if [ "$csproj" != "$npm" ] || [ "$csproj" != "$plugin" ] || [ "$csproj" != "$changelog" ]; then
+            echo "::error::Version mismatch across csproj / npm/package.json / McpPluginInfo.Version / CHANGELOG.md"
+            exit 1
+          fi

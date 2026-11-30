@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Text;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Services;
 
 namespace SitefinityCommunity.Mcp.Tools;
@@ -55,9 +57,9 @@ public sealed class LogTools
 
             return sb.ToString();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error listing log files: {ex.Message}";
+            throw new McpException($"Error listing log files: {ex.Message}");
         }
     }
 
@@ -128,9 +130,9 @@ public sealed class LogTools
 
             return sb.ToString();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error searching logs: {ex.Message}";
+            throw new McpException($"Error searching logs: {ex.Message}");
         }
     }
 
@@ -139,7 +141,7 @@ public sealed class LogTools
         try
         {
             var provider = this._logProviderFactory.Create(environment);
-            var content = await provider.ReadFileAsync(fileName, ct);
+            var content = await provider.ReadFileAsync(fileName, ct: ct);
 
             var entries = this._logParser.GetLastEntries(content, count);
             if (entries.Count == 0)
@@ -162,11 +164,11 @@ public sealed class LogTools
         }
         catch (FileNotFoundException)
         {
-            return $"{fileName} not found.";
+            throw new McpException($"{fileName} not found. Use sitefinity_list_log_files to see which files exist.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error reading {fileName}: {ex.Message}";
+            throw new McpException($"Error reading {fileName}: {ex.Message}");
         }
     }
 }

@@ -34,7 +34,7 @@ You are setting up or using CLI build/test/package tooling for a classic Sitefin
 ```
 
 Usage notes:
-- `npm run test:filter "TestCategory=StreamEditor"` - the argument lands after `-Filter`. Filter syntax is vstest's: `TestCategory=X`, `FullyQualifiedName~Partial`, combinable with `&`/`|`.
+- `npm run test:filter "TestCategory=Catalog"` - the argument lands after `-Filter`. Filter syntax is vstest's: `TestCategory=X`, `FullyQualifiedName~Partial`, combinable with `&`/`|`.
 - Default `npm test` runs a fast curated category (e.g. `TestCategory=Core`) so the cheap path is the default; `test:all` is the slow full run.
 
 ## build.ps1 - clean-clone-safe solution build
@@ -190,7 +190,7 @@ Why it's shaped this way:
 - **Discovers built assemblies** under `bin\$Configuration` rather than hardcoding project names - new test projects join automatically.
 - **trx logging with rotation** (keep 5) gives an agent or CI something parseable; console verbosity=normal streams pass/fail in real time.
 - **`-FailedOnly`** is the fast inner loop after a red run; **`-ListTests`** answers "what tests exist" without executing.
-- Filters compose: `.\test.ps1 -Filter "TestCategory=StreamEditor&FullyQualifiedName~Empty"`.
+- Filters compose: `.\test.ps1 -Filter "TestCategory=Catalog&FullyQualifiedName~Empty"`.
 
 ## copy-files.js - "what changed recently" deployment bundler
 

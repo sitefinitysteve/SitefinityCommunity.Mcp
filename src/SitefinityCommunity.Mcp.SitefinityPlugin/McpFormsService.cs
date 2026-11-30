@@ -26,6 +26,15 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         private const int DefaultTake = 50;
         private const int MaxTake = 500;
 
+        /// <summary>Rows read per round trip when a search term forces a scan.</summary>
+        private const int SearchScanBatchSize = 500;
+
+        /// <summary>Most rows one search scans, newest first.</summary>
+        private const int SearchScanMaxEntries = 10000;
+
+        /// <summary>Wall-clock budget for one search scan.</summary>
+        private static readonly TimeSpan SearchScanBudget = TimeSpan.FromSeconds(20);
+
         /// <summary>
         /// GET /RestApi/mcp/forms — all forms with metadata counts.
         /// </summary>
@@ -295,32 +304,63 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 else
                 {
                     // Search must run against *redacted* values (so sensitive fields can't be
-                    // discovered via search), which can't be expressed in SQL — so we materialize,
-                    // redact, then match. TotalCount is all entries; MatchedCount is the post-filter
-                    // total; the window [skip, skip+take) applies to the matched set.
-                    var entries = query.ToList();
-                    response.TotalCount = entries.Count;
+                    // discovered via search), which can't be expressed in SQL — so we read the
+                    // newest entries in batches, redact, then match. TotalCount is all entries (a SQL
+                    // COUNT); MatchedCount is the post-filter total over what was scanned; the window
+                    // [skip, skip+take) applies to the matched set. The scan is bounded by a row cap
+                    // and a time budget so one search can't pull a 100k-row form into IIS memory.
+                    response.TotalCount = query.Count();
 
                     var matchedCount = 0;
-                    foreach (var entry in entries)
+                    var scanned = 0;
+                    var budget = System.Diagnostics.Stopwatch.StartNew();
+                    var stoppedEarly = false;
+
+                    while (scanned < response.TotalCount)
                     {
-                        var info = BuildResponseInfo(entry, fieldNames);
-
-                        if (!InfoMatchesSearch(info, searchTerm))
+                        if (scanned >= SearchScanMaxEntries || budget.Elapsed > SearchScanBudget)
                         {
-                            continue;
+                            stoppedEarly = true;
+                            break;
                         }
 
-                        // This entry counts as a match — decide whether it falls in the paging window.
-                        if (matchedCount >= skip && response.Responses.Count < take)
+                        var batch = query.Skip(scanned).Take(SearchScanBatchSize).ToList();
+
+                        if (batch.Count == 0)
                         {
-                            response.Responses.Add(info);
+                            break;
                         }
 
-                        matchedCount++;
+                        scanned += batch.Count;
+
+                        foreach (var entry in batch)
+                        {
+                            var info = BuildResponseInfo(entry, fieldNames);
+
+                            if (!InfoMatchesSearch(info, searchTerm))
+                            {
+                                continue;
+                            }
+
+                            // This entry counts as a match — decide whether it falls in the paging window.
+                            if (matchedCount >= skip && response.Responses.Count < take)
+                            {
+                                response.Responses.Add(info);
+                            }
+
+                            matchedCount++;
+                        }
                     }
 
                     response.MatchedCount = matchedCount;
+
+                    if (stoppedEarly)
+                    {
+                        response.Warnings.Add("Search stopped after scanning the newest " + scanned + " of " +
+                            response.TotalCount + " entries (limit " + SearchScanMaxEntries + " entries / " +
+                            (int)SearchScanBudget.TotalSeconds + "s). MatchedCount covers only the scanned entries; " +
+                            "use a more specific search term or page without one to reach older submissions.");
+                    }
                 }
             }
             catch (Exception ex)
@@ -645,10 +685,13 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             }
             catch (Exception) { /* best-effort */ }
 
-            var displayValue = propValue == null ? "(null)" : propValue;
+            // Redact before truncating, like every other path that returns a property value.
+            var displayValue = propValue == null
+                ? "(null)"
+                : McpSecretRedactor.IsDeniedKey(propName) ? McpSecretRedactor.Placeholder : McpSecretRedactor.Redact(propValue);
             if (displayValue.Length > 400)
             {
-                displayValue = displayValue.Substring(0, 400) + "... (truncated, " + propValue.Length + " chars total)";
+                displayValue = displayValue.Substring(0, 400) + "... (truncated, " + displayValue.Length + " chars total)";
             }
 
             // Escape newlines so the dump stays readable on one line per property

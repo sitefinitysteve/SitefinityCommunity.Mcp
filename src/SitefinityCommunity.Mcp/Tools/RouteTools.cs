@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Text;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Services;
 
 namespace SitefinityCommunity.Mcp.Tools;
@@ -84,11 +86,11 @@ public sealed class RouteTools
         }
         catch (HttpRequestException ex)
         {
-            return $"Error listing page routes: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.";
+            throw new McpException($"Error listing page routes: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error listing page routes: {ex.Message}";
+            throw new McpException($"Error listing page routes: {ex.Message}");
         }
     }
 
@@ -183,11 +185,11 @@ public sealed class RouteTools
         }
         catch (HttpRequestException ex)
         {
-            return $"Error listing API routes: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.";
+            throw new McpException($"Error listing API routes: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error listing API routes: {ex.Message}";
+            throw new McpException($"Error listing API routes: {ex.Message}");
         }
     }
 }

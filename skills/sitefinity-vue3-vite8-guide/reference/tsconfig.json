@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "jsx": "preserve",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@/*": ["./assets/src/vue3/lib/*"]
+    },
+    "types": ["vite/client"]
+  },
+  "include": ["assets/src/vue3/**/*.ts", "assets/src/vue3/**/*.vue"],
+  "exclude": ["node_modules", "assets/dist"]
+}

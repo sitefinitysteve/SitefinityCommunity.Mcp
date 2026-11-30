@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using SitefinityCommunity.Mcp.Services;
 
@@ -53,7 +54,7 @@ public sealed class EnvironmentTools
     {
         if (string.IsNullOrWhiteSpace(environment))
         {
-            return "Error: environment name cannot be empty.";
+            throw new McpException("Error: environment name cannot be empty.");
         }
 
         if (this._resolver.SetDefault(environment))

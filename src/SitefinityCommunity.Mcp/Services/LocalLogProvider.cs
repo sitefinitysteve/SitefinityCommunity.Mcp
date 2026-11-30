@@ -46,7 +46,7 @@ public sealed class LocalLogProvider : ILogProvider
         return Task.FromResult<IReadOnlyList<LogFileInfo>>(files);
     }
 
-    public async Task<string> ReadFileAsync(string fileName, CancellationToken ct = default)
+    public async Task<string> ReadFileAsync(string fileName, int tailBytes = LogTail.DefaultTailBytes, CancellationToken ct = default)
     {
         ValidateFileName(fileName);
         var filePath = Path.Combine(this._logsPath, fileName);
@@ -60,8 +60,7 @@ public sealed class LocalLogProvider : ILogProvider
         {
             // Use FileShare.ReadWrite since Sitefinity may be writing concurrently
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(stream);
-            var content = await reader.ReadToEndAsync(ct);
+            var content = await LogTail.ReadAsync(stream, tailBytes, ct);
             return SecretRedactor.Redact(content);
         }
         catch (IOException ex)
@@ -111,23 +110,6 @@ public sealed class LocalLogProvider : ILogProvider
             SearchFile(file, regex, contextLines, cap, flat, ct);
         }
 
-        // Always redact — a raw secret in the LLM context is a leak (it can be logged, cached, or
-        // absorbed into model training data), so there is intentionally no opt-out, even on dev.
-        foreach (var r in flat)
-        {
-            r.MatchedLine = SecretRedactor.Redact(r.MatchedLine);
-
-            for (var i = 0; i < r.ContextBefore.Count; i++)
-            {
-                r.ContextBefore[i] = SecretRedactor.Redact(r.ContextBefore[i]);
-            }
-
-            for (var i = 0; i < r.ContextAfter.Count; i++)
-            {
-                r.ContextAfter[i] = SecretRedactor.Redact(r.ContextAfter[i]);
-            }
-        }
-
         return Task.FromResult<IReadOnlyList<LogSearchResult>>(flat);
     }
 
@@ -155,25 +137,48 @@ public sealed class LocalLogProvider : ILogProvider
                 ct.ThrowIfCancellationRequested();
                 lineNumber++;
 
-                // Feed this line as after-context to any recent match still collecting it.
+                // Feed this line (redacted) as after-context to any recent match still collecting it.
                 for (var p = pendingAfter.Count - 1; p >= 0; p--)
                 {
-                    pendingAfter[p].ContextAfter.Add(line);
+                    pendingAfter[p].ContextAfter.Add(SecretRedactor.Redact(line));
                     if (pendingAfter[p].ContextAfter.Count >= contextLines)
                     {
                         pendingAfter.RemoveAt(p);
                     }
                 }
 
-                if (regex.IsMatch(line))
+                // A line counts as a match only if it still matches AFTER redaction, so a caller can't
+                // probe a redacted secret one regex at a time (no opt-out, even on dev). The raw test is a
+                // cheap filter first: redaction only replaces text with "[REDACTED...]", so a line that
+                // fails raw can only match afterwards by matching the marker itself. Redacting every line
+                // up front made a no-match search over a large log set run for minutes.
+                if (!regex.IsMatch(line))
+                {
+                    before.Enqueue(line);
+                    while (before.Count > contextLines)
+                    {
+                        before.Dequeue();
+                    }
+
+                    continue;
+                }
+
+                var redacted = SecretRedactor.Redact(line);
+
+                if (regex.IsMatch(redacted))
                 {
                     var result = new LogSearchResult
                     {
                         FileName = file.Name,
                         LineNumber = lineNumber,
-                        MatchedLine = line
+                        MatchedLine = redacted
                     };
-                    result.ContextBefore.AddRange(before);
+
+                    foreach (var previous in before)
+                    {
+                        result.ContextBefore.Add(SecretRedactor.Redact(previous));
+                    }
+
                     results.Add(result);
 
                     if (contextLines > 0)

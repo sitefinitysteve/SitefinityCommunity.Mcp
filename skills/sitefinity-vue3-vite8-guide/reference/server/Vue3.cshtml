@@ -1,0 +1,37 @@
+@using YourApp.Controls.Code;
+@using Telerik.Sitefinity.Frontend.Mvc.Helpers;
+@using Telerik.Sitefinity.Services;
+
+@{
+    // Guard: prevent double-rendering if multiple widgets include this partial
+    var vue3Key = "__vue3_partial_rendered";
+    if (HttpContext.Current.Items.Contains(vue3Key)) { return; }
+    HttpContext.Current.Items[vue3Key] = true;
+
+    // Force production build via ?vite=prod querystring or vite_prod session variable
+    // (set by dev login with &env=prod — dies with the server session, not browser quirks)
+    var forceProd = HttpContext.Current.Request.QueryString["vite"] == "prod"
+        || (HttpContext.Current.Session?["vite_prod"] as string == "1");
+
+    var useVite = Util.IsDev
+        && !SystemManager.IsDesignMode
+        && !forceProd;
+}
+
+@if (useVite)
+{
+    @* Dev mode — Vite dev server provides HMR. Replace hostname with your dev setup. *@
+    <script type="module" crossorigin src="https://localhost:5173/@@vite/client"></script>
+    <script type="module" crossorigin src="https://localhost:5173/assets/src/vue3/lib/runtime.ts"></script>
+}
+else
+{
+    var jsPath = "/ResourcePackages/MyTheme/assets/dist/vue3/vue3-runtime.js";
+    var cssPath = "/ResourcePackages/MyTheme/assets/dist/vue3/vue3-runtime.css";
+
+    @* ES module — enables dynamic import() for chunk loading.
+       Module scripts are deferred by default, so execution order is the
+       same as placing a classic <script> at end of body. *@
+    <script type="module" src="@(jsPath)?v=@(Util.FileHash(jsPath))"></script>
+    @Html.StyleSheet(cssPath + "?v=" + Util.FileHash(cssPath), "head")
+}

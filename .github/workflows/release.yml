@@ -18,10 +18,13 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-          dotnet-quality: 'preview'
 
       - name: Build
-        run: dotnet build src/SitefinityCommunity.Mcp/SitefinityCommunity.Mcp.csproj -c Release
+        run: dotnet build SitefinityCommunity.Mcp.slnx -c Release
+
+      # Never publish binaries that fail their own offline tests.
+      - name: Unit tests
+        run: dotnet test tests/SitefinityCommunity.Mcp.Tests -c Release --no-build --filter "Category=Unit"
 
       # Self-contained single-file binaries — run without any .NET install.
       - name: Publish self-contained binaries

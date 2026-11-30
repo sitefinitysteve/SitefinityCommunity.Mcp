@@ -17,7 +17,7 @@ SitefinityCommunity.Mcp/
 ├── install-plugin.ps1                 ← Copies plugin files to a Sitefinity project
 ├── install-skills.ps1                 ← Offline installer: Claude/Cursor/Codex/Copilot (project or global) — fallback to `npx skills`
 ├── SitefinityCommunity.Mcp.slnx       ← Solution file
-├── skills/                            ← 18 Agent Skills (`npx skills add github:sitefinitysteve/SitefinityCommunity.Mcp`, or install-skills.ps1)
+├── skills/                            ← 18 Agent Skills + 1 retired placeholder (`npx skills add github:sitefinitysteve/SitefinityCommunity.Mcp`, or install-skills.ps1)
 │   ├── sitefinity-best-practices/
 │   │   └── SKILL.md                  ← Read-this-first foundation + skill router
 │   ├── sitefinity-database-structure/
@@ -32,7 +32,7 @@ SitefinityCommunity.Mcp/
 │   │   └── reference/
 │   │       ├── flatten-dynamic-content.sql ← Generator: select / sql / view / poco modes
 │   │       └── FlatRowSupport.cs          ← Base row class + JSON helper types for the poco output
-│   └── ...                           ← 13 more (page, data, API helpers, Vue3, React, build, debloat)
+│   └── ...                           ← 14 more (page, data, API helpers, incident triage, Vue3, React, build, debloat)
 ├── tests/
 │   ├── test-config.example.json       ← Template (committed)
 │   ├── test-config.json               ← Your dev config (gitignored)
@@ -81,7 +81,8 @@ SitefinityCommunity.Mcp/
     │   │   ├── LogProviderFactory.cs      ← Factory implementation
     │   │   ├── LocalLogProvider.cs        ← Reads logs from filesystem
     │   │   ├── RemoteLogProvider.cs       ← Reads logs via HTTP plugin endpoints
-    │   │   ├── LogParsingService.cs       ← Parses Sitefinity's 40-dash-separated log format
+    │   │   ├── LogParsingService.cs       ← Parses Sitefinity's 40-dash-separated log format (one entry per line when a file has no separator, e.g. McpAudit.log)
+    │   │   ├── LogTail.cs                 ← Reads only the last N bytes of a log (read_log_file never loads a whole 300 MB file)
     │   │   ├── ISitefinityStatusService.cs
     │   │   ├── SitefinityStatusService.cs ← Polls /RestApi/systemstatus
     │   │   ├── ApiKeyValidationService.cs ← Validates API keys via /RestApi/mcp/ping
@@ -109,10 +110,10 @@ SitefinityCommunity.Mcp/
     │   │   ├── IncidentTools.cs       ← investigate_incident (SF + IIS + EventLog + HTTPERR correlation)
     │   │   ├── DiagnosticsTools.cs    ← get_scheduled_task_status, list_search_indexes
     │   │   └── MaintenanceTools.cs    ← clear_cache, recycle_app (WRITE; gated)
-    │   ├── Resources/                 ← MCP RESOURCES (auto-discovered)
-    │   │   └── SitefinityDocsResources.cs ← Widget designer attributes reference
-    │   └── Docs/                      ← Embedded resource files
-    │       └── WidgetDesignerAttributes.md ← Sitefinity widget attribute reference
+    │   ├── Skills/
+    │   │   └── EmbeddedSkills.cs      ← Opt-in MCP Skills (SEP-2640): builds skill packages from the embedded skills/ folder
+    │   └── Resources/                 ← MCP RESOURCES (auto-discovered)
+    │       └── SitefinityDocsResources.cs ← Widget designer attributes reference (serves skills/sitefinity-designer-attributes/SKILL.md, frontmatter stripped — one copy, no drift)
     │
     └── SitefinityCommunity.Mcp.SitefinityPlugin/  ← SITEFINITY PLUGIN (source files)
         ├── McpInit.cs                 ← Registration (checks Enabled + ApiKey before registering)
@@ -125,6 +126,7 @@ SitefinityCommunity.Mcp/
         ├── McpContentService.cs       ← ServiceStack service handler (live content queries)
         ├── McpFormsService.cs         ← ServiceStack service handlers (forms + responses)
         ├── McpConfigService.cs        ← ServiceStack service handlers (config section reader; redacted)
+        ├── McpSettingsSearchService.cs ← ServiceStack service handler (full-text search over the advanced-settings index; redacted)
         ├── McpWhereUsedService.cs     ← ServiceStack service handler (reverse lookup)
         ├── McpPermissionsService.cs   ← ServiceStack service handler (effective permissions)
         ├── McpPermissionVisibility.cs ← Pure audience-visibility rules (no Sitefinity refs; linked into the test project)
@@ -172,6 +174,7 @@ The server communicates via stdio (stdin/stdout) using the MCP protocol. All log
 - **`logsPath`** — When set, reads logs directly from filesystem (local mode). When omitted, uses HTTP via the plugin (remote mode)
 - **`url`** — Required. The Sitefinity site URL
 - **`allowWriteOperations`** — Optional (default false). Permits `sitefinity_clear_cache` / `sitefinity_recycle_app`. Ignored for prod-like names. Also requires "Allow Write Operations" enabled in the Sitefinity admin.
+- **`serveSkills`** — Optional, top-level (default false). Serves the embedded `skills/` over the MCP Skills extension (SEP-2640). See **Skills over MCP** below.
 
 > Note: there is **no** flag to disable secret redaction. Logs and config dumps always redact credentials in every environment, including dev.
 
@@ -255,6 +258,8 @@ Resources provide static reference material that clients can read on demand (unl
 
 Place the markdown (or other content) file in `src/SitefinityCommunity.Mcp/Docs/` and register it as an embedded resource in the `.csproj`:
 
+> If the content already exists as a skill, embed that `SKILL.md` instead of copying it (the designer-attributes resource does this: a `LogicalName` keeps a stable resource id and `StripFrontmatter` drops the YAML). Two copies always drift.
+
 ```xml
 <ItemGroup>
   <EmbeddedResource Include="Docs\YourFile.md" />
@@ -315,11 +320,15 @@ The `LogProviderFactory` picks the right one based on config.
 The `ApiKeyValidationService` proactively validates that the MCP server's key matches Sitefinity's key by calling `GET /RestApi/mcp/ping`. `Valid` and `InvalidKey` results are cached for 5 minutes; `Unreachable` is cached for only 15 seconds (so the server retries quickly during cold starts). The ping also detects bootstrapping redirects — if Sitefinity redirects to `/sitefinity/status` or returns HTML instead of JSON, it's treated as `Unreachable` (not falsely `Valid`).
 
 The `CallToolFilter` in `Program.cs` runs this check before every tool call:
-- **Valid** — proceed normally
-- **InvalidKey** — return clear error message (no tools execute)
+- **Pure-local tools** (`sitefinity_list_environments`, `sitefinity_set_default_environment`) — run first, with **no ping at all**: they only read this server's config, and switching away from a broken environment must work while that site is down.
+- **Valid** — proceed to the capability check
+- **InvalidKey** — return clear error message (no Sitefinity tool executes, `check_status` included)
+- **IpDenied / Disabled / Throttled** — refuse with the specific message (IP restriction; plugin switched off at runtime, which the plugin answers as a 401 reading "MCP endpoints are disabled."; HTTP 429 after repeated key failures). `sitefinity_check_status` still runs and explains it. All three cache for 15s.
 - **Unreachable** — behavior depends on the tool:
-  - **Local-only tools** (`sitefinity_list_environments`, `sitefinity_set_default_environment`) and `sitefinity_check_status` — proceed immediately without waiting
-  - **All other tools** — call `WaitForReadyAsync` (90s timeout), then re-validate the API key. If ready + valid, proceed. If ready + invalid key, return error. If still unreachable, warn and allow (so local log tools still work)
+  - `sitefinity_check_status` — proceeds immediately (it polls on its own)
+  - **All other tools** — call `WaitForReadyAsync` (90s timeout), then re-validate the API key. If ready + valid, fall through to the capability check. If ready + refused, return the refusal. If still unreachable, warn and allow (so local log tools still work)
+
+**Tool exceptions must reach the filter.** Every tool's broad catch is `catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))`, so a `SitefinityBootstrappingException` (which also drops the stale "valid" cache entry) and a `SitefinityCapabilityDisabledException` escape to `InvokeWithBootstrapGuard`. Tools report failures by throwing `McpException` (`isError: true`), never by returning an "Error …" string.
 
 **Enabled Flag (Sitefinity Admin > Advanced > McpSettings):**
 Two-layer enforcement ensures MCP endpoints can be fully disabled:
@@ -373,6 +382,15 @@ Every request through the `[McpApiKey]` choke point — accepted or rejected —
 
 **Important for new plugin services:** Always apply `[McpApiKey]` at the class level on any new ServiceStack service. This ensures the `Enabled`, IP-restriction and key checks are enforced automatically on all endpoints in that service.
 
+### Skills over MCP (`serveSkills`, experimental)
+
+The whole `skills/` folder is embedded in the server (`<EmbeddedResource Include="..\..\skills\**\*" LogicalName="SkillSource/...">`), exactly like the plugin sources, so the skills ship welded to the server version. With `"serveSkills": true`, `Program.cs` calls `.WithEmbeddedSkills(...)`, which turns every skill folder into an `McpServerSkillPackage` (URI `skill://{name}/SKILL.md`, SHA-256 manifest) and registers them with `WithSkillPackages`. Off, nothing is registered: no `io.modelcontextprotocol/skills` capability, no extra resources, and `skills/list` is "method not available".
+
+- **Experimental API, contained.** The SDK flags the Skills types `MCPEXP005`; the `#pragma` lives only in `Skills/EmbeddedSkills.cs` (and its test). Nothing else may reference the Skills namespace.
+- **One embed serves two consumers.** The designer-attributes resource reads its file through `EmbeddedSkills.OpenFile(...)`, so there is a single embedded copy. Embedded names carry the build OS's path separator after the skill folder (`SkillSource/name\SKILL.md` on Windows), so always look files up through `EmbeddedSkills`, never by a literal resource name.
+- **Retired skills are excluded in the csproj** (`Exclude="..\..\skills\sitefinity-page-controls-map\**"`) and listed in `install-skills.ps1`'s `$RetiredSkills`. Keep both in step.
+- **`EmbeddedSkillsTests` is the guard.** It asserts every live skill folder loads (a frontmatter the SDK's YAML subset can't read fails the build, not production), that retired skills aren't served, and that reference files travel with their skill.
+
 ### Plugin Source Files (Not a NuGet Package)
 
 Sitefinity bundles pinned versions of ServiceStack, Newtonsoft.Json, etc. that change across versions. A precompiled DLL would cause binding redirect hell. Source files compile against whatever assemblies the host Sitefinity project references — zero conflicts.
@@ -385,8 +403,9 @@ Sitefinity logs use a format where entries are separated by 40-dash lines (`----
 
 Everything this MCP returns lands in an LLM context window, which may be logged, cached, or transmitted to third-party model providers. Two mirrored redaction classes enforce scrubbing before text leaves either side:
 
-- **MCP server side** — `Security/SecretRedactor.cs` (.NET 10, source-generated regex). Wired into `LocalLogProvider.ReadFileAsync` + `SearchAsync` so filesystem log reads are scrubbed before parsing.
-- **Plugin side** — `McpSecretRedactor.cs` (.NET 4.8, compiled regex). Wired into `McpFormsService` (field names + values) and planned for `McpMetadataService` widget properties.
+- **MCP server side** — `Security/SecretRedactor.cs` (.NET 10, source-generated regex). Wired into `LocalLogProvider.ReadFileAsync` + `SearchAsync` (each line is redacted **before** the regex runs) and, as a backstop for older plugins, `RemoteLogProvider`.
+- **Plugin side** — `McpSecretRedactor.cs` (.NET 4.8, compiled regex). Wired into `McpLogService` (read, last-error, and search — redacted before matching), `McpMetadataService` widget properties (`SafePropertyValue`: deny-listed name → `[REDACTED]`, else pattern scan, then truncate), `McpWhereUsedService` property search (matched after redaction), `McpFormsService` (field names + values, and the `Debug=true` dump), `McpConfigService`, `McpSettingsSearchService`, `McpSystemLogService` and `McpTasksService`.
+- **Parity is tested.** The test project links `McpSecretRedactor.cs` and `RedactorParityTests` asserts both redactors produce identical output. Change one, change the other.
 
 Redaction has two layers:
 1. **Field-name deny-list** — exact matches (`password`, `apikey`, `token`, `authorization`, …) and substring fragments (`*secret*`, `*password*`) replace the whole value with `[REDACTED]`.
@@ -467,12 +486,16 @@ completely different commands, so they drift. `GET /mcp/ping` therefore reports 
 `McpPluginInfo.Version` in `McpServicePlugin.cs`), `ApiKeyValidationService` caches it alongside the
 capability roster on the same ping, and `PluginVersionAdvisor` turns the comparison into a verdict.
 
-`sitefinity_check_status` prints both versions plus that verdict, and a 404 from any plugin route is
-mapped to the same advice naming both versions.
+`sitefinity_check_status` prints both versions plus that verdict, and a 404 from a plugin route is
+mapped to the same advice naming both versions. That mapping (`ThrowIfEndpointMissingAsync`) is wired
+only into routes whose handler never returns 404 itself (the list/search routes and recycle). Lookup
+routes (page details, widgets, type fields, module structure, widget tree, form fields/responses,
+permissions, cache clear) answer a genuine 404 for an unknown page or item, so they must not be
+relabelled as an out-of-date plugin.
 
 **Never say only "out of date".** Every mismatch message carries the exact fix:
 
-- **Plugin older** — pull the repo at tag `vX.Y.Z`, run `install-plugin.ps1 -Target "<Sitefinity web project>"`, rebuild the Sitefinity solution, recycle the app pool. New endpoints 404 until then.
+- **Plugin older** — run `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (the server binary embeds the plugin sources for its own version, so it can't install a mismatched set; `install-plugin.ps1 -Target` from a repo checkout at tag `vX.Y.Z` is the alternative), rebuild the Sitefinity solution, recycle the app pool. New endpoints 404 until then.
 - **Server older** — `npm install -g sitefinity-comm-mcp@latest` (or bump the pinned version in the MCP client config), then restart the MCP client/session.
 - **No version reported** — the plugin is 3.5.0 or earlier (it predates version reporting); the same plugin-update steps apply if tools 404.
 - **Match** — one line.
@@ -515,16 +538,15 @@ All endpoints require `X-MCP-API-Key` header. Protected by `[McpApiKey]` attribu
 |-------|--------|-------------|
 | `/mcp/ping` | GET | Lightweight key validation — returns `{ status: "ok", pluginVersion: "3.6.0", features: { … } }`. `pluginVersion` comes from `McpPluginInfo.Version` and drives the version handshake (absent on builds before 3.6.0). The `features` roster reports each capability's Enabled state (plus `Maintenance` = Allow Write Operations, and Incident's three source flags). **Never capability-gated** — it is how the MCP server learns what is off |
 | `/mcp/logs` | GET | List all log files with metadata |
-| `/mcp/logs/{FileName}` | GET | Read a log file (optional `MaxLines` query param) |
-| `/mcp/logs/search` | POST | Search logs with a regex pattern. Searches `*.log` files **newest-first** and stops after `MaxMatches` hits (default 200, max 1000) so large prod log sets don't time the client out. Optional `FileName` restricts the search to a single file (e.g. `Error.log`). Streams each file line-by-line — flat memory regardless of file size |
-| `/mcp/logs/last-error` | GET | Most recent error log entry |
+| `/mcp/logs/{FileName}` | GET | Read the end of a log file, secret-redacted. Optional `TailBytes` (bytes from the end; default and ceiling 16 MB — the server sends 4 MB) and `MaxLines` (last N lines of that) |
+| `/mcp/logs/search` | POST | Search logs with a regex pattern (each line is secret-redacted **before** matching; an invalid pattern or a regex timeout is a 400). Searches `*.log` files **newest-first** and stops after `MaxMatches` hits (default 200, max 1000) so large prod log sets don't time the client out. Optional `FileName` restricts the search to a single file (e.g. `Error.log`). Streams each file line-by-line — flat memory regardless of file size |
+| `/mcp/logs/last-error` | GET | Most recent error log entry (scans the last 2 MB of Error.log; secret-redacted) |
 | `/mcp/site-info` | GET | Sitefinity version, .NET version, project name, languages, multisite |
 | `/mcp/modules` | GET | All installed modules with type, status, startup type |
 | `/mcp/dynamic-types` | GET | All Module Builder types grouped by module |
 | `/mcp/dynamic-types/{TypeFullName}/fields` | GET | Fields for a specific dynamic type |
 | `/mcp/modules/{ModuleName}/structure` | GET | Full module tree: nested parent/child types with fields + CLR type hints (POCO-ready) |
-| `/mcp/routes` | GET | Combined page + API routes (backward compat) |
-| `/mcp/page-routes` | GET | CMS page routes with URL evaluation warnings |
+| `/mcp/page-routes` | GET | Current site's frontend page routes with published/draft state (deleted pages excluded) |
 | `/mcp/api-routes` | GET | ServiceStack API routes and OData entity sets |
 | `/mcp/page-details` | GET | Full page details with widgets and properties (Level 1 + Level 2 Settings) |
 | `/mcp/widgets/{WidgetId}/properties` | GET | Full widget properties with both Level 1 and Level 2 Settings children (requires `PageIdentifier` query param) |
@@ -557,9 +579,10 @@ All endpoints require `X-MCP-API-Key` header. Protected by `[McpApiKey]` attribu
 - **Whitespace around conditionals** — Leave a blank line above and below standalone `if` blocks when it improves scanning and keeps guard clauses from feeling packed together
 - **Keep simple calls compact** — Do not split ordinary function or method argument lists across multiple lines unless the call is genuinely long or hard to scan
 - **Nullable enabled** — Project has `<Nullable>enable</Nullable>`
+- **AGENTS.md is generated from the Claude instructions file** — edit the Claude instructions file only, then regenerate AGENTS.md with the `sed` line in `.github/workflows/ci.yml` (CI fails when they drift)
 - **No manual JSON serialization** — Use `System.Text.Json` with source generators where applicable
 - **Target framework** — .NET 10 (`net10.0`)
-- **MCP SDK** — `ModelContextProtocol` v2.2.0 (stable)
+- **MCP SDK** — `ModelContextProtocol` v2.4.0 (stable)
 - **XML doc comments must be warning-free** — Plugin `.cs` files are compiled *inside* customer Sitefinity solutions, which usually have `GenerateDocumentationFile` on. Anything sloppy in a `///` comment becomes a CS1570/CS1574 warning in **their** build, not ours (this repo's projects don't emit doc XML, so the warnings are invisible here). Rules:
   - **Escape `&` as `&amp;`** in doc text — query-string examples like `?A=1&B=2` are the usual culprit (CS1570 "reference to undefined entity"). Same for literal `<` / `>` (`&lt;` / `&gt;`).
   - **Only `cref` things the file can actually resolve** — a member on another type needs the qualifier (`<see cref="McpConfigSectionResponse.TotalCount"/>`, not `<see cref="TotalCount"/>`), and **extension methods never resolve through the extended type** — write `<c>PageNode.GetFullUrl()</c>`, not `<see cref="PageNode.GetFullUrl()"/>` (CS1574).

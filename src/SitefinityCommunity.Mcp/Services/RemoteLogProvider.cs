@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using SitefinityCommunity.Mcp.Configuration;
 using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Models;
+using SitefinityCommunity.Mcp.Security;
 
 namespace SitefinityCommunity.Mcp.Services;
 
@@ -41,16 +42,20 @@ public sealed class RemoteLogProvider : ILogProvider
         return files;
     }
 
-    public async Task<string> ReadFileAsync(string fileName, CancellationToken ct = default)
+    public async Task<string> ReadFileAsync(string fileName, int tailBytes = LogTail.DefaultTailBytes, CancellationToken ct = default)
     {
         var client = CreateClient();
         var encodedName = Uri.EscapeDataString(fileName);
-        var response = await client.GetAsync($"/RestApi/mcp/logs/{encodedName}?format=json", ct);
+
+        // TailBytes keeps the plugin from shipping a multi-hundred-megabyte file over the 30s client.
+        // Plugins before 3.9.1 ignore it and return the whole file, which still works.
+        var response = await client.GetAsync($"/RestApi/mcp/logs/{encodedName}?format=json&TailBytes={tailBytes}", ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
 
-        return await response.Content.ReadAsStringAsync(ct);
+        // The plugin redacts too (3.9.1+); this is the backstop for older installed plugins.
+        return SecretRedactor.Redact(await response.Content.ReadAsStringAsync(ct));
     }
 
     public async Task<IReadOnlyList<LogSearchResult>> SearchAsync(
@@ -80,6 +85,23 @@ public sealed class RemoteLogProvider : ILogProvider
 
         var results = await response.Content.ReadFromJsonAsync<List<LogSearchResult>>(SitefinityJsonOptions.Default, ct)
             ?? new List<LogSearchResult>();
+
+        // Backstop for plugins before 3.9.1, which returned raw lines. Current plugins redact before
+        // matching, so this pass changes nothing for them.
+        foreach (var r in results)
+        {
+            r.MatchedLine = SecretRedactor.Redact(r.MatchedLine);
+
+            for (var i = 0; i < r.ContextBefore.Count; i++)
+            {
+                r.ContextBefore[i] = SecretRedactor.Redact(r.ContextBefore[i]);
+            }
+
+            for (var i = 0; i < r.ContextAfter.Count; i++)
+            {
+                r.ContextAfter[i] = SecretRedactor.Redact(r.ContextAfter[i]);
+            }
+        }
 
         return results;
     }

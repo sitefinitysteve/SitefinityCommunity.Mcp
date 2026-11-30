@@ -7,10 +7,10 @@
     <Nullable>enable</Nullable>
     <RootNamespace>SitefinityCommunity.Mcp</RootNamespace>
     <AssemblyName>SitefinityCommunity.Mcp</AssemblyName>
-    <Version>3.9.0</Version>
+    <Version>3.10.0</Version>
 
     <!-- dotnet tool packaging: `dotnet tool install -g SitefinityCommunity.Mcp` puts
-         `sitefinity-mcp` on PATH — no clone, no build. -->
+         `sitefinity-comm-mcp` on PATH — no clone, no build. -->
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>sitefinity-comm-mcp</ToolCommandName>
     <PackageId>SitefinityCommunity.Mcp</PackageId>
@@ -28,16 +28,23 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
+    <InternalsVisibleTo Include="SitefinityCommunity.Mcp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
+    <PackageReference Include="ModelContextProtocol.Extensions.Skills" Version="2.4.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.11" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.11" />
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Docs\WidgetDesignerAttributes.md" />
-    <!-- The Sitefinity plugin sources ride inside the exe so `sitefinity-mcp install-plugin`
+    <!-- The Sitefinity plugin sources ride inside the exe so `sitefinity-comm-mcp install-plugin`
          can write them into any Sitefinity project without a repo checkout. -->
     <EmbeddedResource Include="..\SitefinityCommunity.Mcp.SitefinityPlugin\*.cs" LinkBase="PluginSource" />
+    <!-- The Agent Skills, served over MCP when "serveSkills" is on (Skills/EmbeddedSkills.cs). Retired
+         skills are excluded here and listed in install-skills.ps1's $RetiredSkills; keep both in step. -->
+    <EmbeddedResource Include="..\..\skills\**\*" Exclude="..\..\skills\sitefinity-page-controls-map\**" LogicalName="SkillSource/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

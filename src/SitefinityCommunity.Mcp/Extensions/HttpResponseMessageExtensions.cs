@@ -91,8 +91,13 @@ public static class HttpResponseMessageExtensions
             && string.Equals(body?.ResponseStatus?.ErrorCode, "CapabilityDisabled", StringComparison.OrdinalIgnoreCase))
         {
             var message = body!.ResponseStatus!.Message ?? string.Empty;
-            var match = System.Text.RegularExpressions.Regex.Match(message, "'([A-Za-z]+)' capability");
-            capability = match.Success ? match.Groups[1].Value : "requested";
+            capability = CapabilityFromMessage(message);
+
+            if (capability is null)
+            {
+                // Unrecognised wording: the plugin's own message is more useful than a guessed path.
+                throw new SitefinityCapabilityDisabledException("requested", message);
+            }
         }
 
         if (string.IsNullOrWhiteSpace(capability))
@@ -106,10 +111,64 @@ public static class HttpResponseMessageExtensions
     }
 
     /// <summary>
+    /// Maps the plugin's enveloped 403 message back to a capability name. The two sub-capabilities
+    /// (form responses, excluded config sections) word their message differently from the tool-group
+    /// toggles, so each needs its own recognizer.
+    /// </summary>
+    /// <param name="message">ResponseStatus.Message from the plugin.</param>
+    internal static string? CapabilityFromMessage(string message)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(message, "'([A-Za-z]+)' capability");
+
+        if (match.Success)
+        {
+            return match.Groups[1].Value;
+        }
+
+        if (message.StartsWith("Form responses are disabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return "FormsResponses";
+        }
+
+        if (message.StartsWith("Configuration section '", StringComparison.OrdinalIgnoreCase)
+            && message.Contains("hidden", StringComparison.OrdinalIgnoreCase))
+        {
+            return "ConfigSection";
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Capability name reported on a <see cref="SitefinityCapabilityDisabledException"/> raised by the
     /// plugin's IP restriction. Not a roster entry — the restriction gates who may call, not a tool group.
     /// </summary>
     public const string IpRestrictionCapability = "IpRestriction";
+
+    /// <summary>
+    /// True when a 401 is the plugin's runtime "switched off" answer (<c>McpSettings &gt; Enabled</c> is
+    /// false) rather than a rejected key. The plugin throws <c>UnauthorizedAccessException("MCP endpoints
+    /// are disabled.")</c>, which ServiceStack renders as a 401 whose body carries that message. Never throws.
+    /// </summary>
+    /// <param name="response">Response from a Sitefinity MCP endpoint.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static async Task<bool> IsMcpDisabledAsync(this HttpResponseMessage response, CancellationToken ct = default)
+    {
+        if (response.StatusCode != System.Net.HttpStatusCode.Unauthorized || response.IsHtmlResponse())
+        {
+            return false;
+        }
+
+        try
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            return body.Contains("MCP endpoints are disabled", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// When the response is the plugin's IP-restriction 403, returns an actionable message naming the

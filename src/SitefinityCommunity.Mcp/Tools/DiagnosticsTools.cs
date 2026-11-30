@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Models;
 using SitefinityCommunity.Mcp.Services;
 
@@ -50,7 +51,7 @@ public sealed class DiagnosticsTools
         {
             throw new McpException($"Error: {ex.Message}");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }
@@ -83,7 +84,7 @@ public sealed class DiagnosticsTools
         {
             throw new McpException($"Error: {ex.Message}");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }

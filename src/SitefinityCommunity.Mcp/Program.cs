@@ -9,6 +9,7 @@ using ModelContextProtocol.Server;
 using SitefinityCommunity.Mcp.Configuration;
 using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Services;
+using SitefinityCommunity.Mcp.Skills;
 
 // CLI: install-plugin command — write the embedded Sitefinity plugin sources into a target project.
 // update-plugin is an alias: the operation is identical (idempotent copy + csproj refresh), the
@@ -87,16 +88,29 @@ builder.Services
                 ?.InformationalVersion ?? "0.0.0"
         };
         server.ServerInstructions =
-            "Sitefinity CMS MCP server. Provides access to Sitefinity logs, diagnostics, status, and instance metadata. " +
-            "All tools accept an optional 'environment' parameter to target a specific environment (dev, staging, prod). " +
-            "If omitted, the current default environment is used. Use sitefinity_list_environments to see available environments " +
-            "and sitefinity_set_default_environment to switch. " +
-            "Use sitefinity_get_site_info for version/project info, sitefinity_list_modules for installed modules, " +
-            "sitefinity_list_dynamic_types for Module Builder types, and sitefinity_get_type_fields for field definitions.";
+            "Sitefinity CMS MCP server: read-only access to a Sitefinity site's logs, diagnostics, structure and content. " +
+            "Every value it returns is secret-redacted. Most tools take an optional 'environment' (dev, staging, prod...); " +
+            "omit it to use the default (sitefinity_list_environments / sitefinity_set_default_environment). " +
+            "Where to start: " +
+            "a tool fails or returns 404 -> sitefinity_check_status (site readiness, plugin vs server version, access problems). " +
+            "Errors -> sitefinity_read_log_file (no arguments = latest Error.log entries), sitefinity_search_logs. " +
+            "An outage or 'what happened at 3pm' -> sitefinity_investigate_incident (Sitefinity + IIS + Event Log + HTTPERR). " +
+            "Background work -> sitefinity_get_scheduled_task_status; stale search -> sitefinity_list_search_indexes. " +
+            "Site and code structure -> sitefinity_get_site_info, sitefinity_list_modules, sitefinity_list_dynamic_types, " +
+            "sitefinity_get_type_fields, sitefinity_get_module_structure, sitefinity_list_page_routes, sitefinity_list_api_routes, " +
+            "sitefinity_list_templates, sitefinity_list_taxonomies. " +
+            "Pages and widgets -> sitefinity_get_page_widget_tree (render order), sitefinity_get_page_details, sitefinity_get_widget_properties. " +
+            "Before renaming or deleting a widget, item or template -> sitefinity_where_used. Who can see something -> sitefinity_get_permissions. " +
+            "Content and forms -> sitefinity_list_content, sitefinity_list_forms, sitefinity_get_form_fields, sitefinity_list_form_responses. " +
+            "Settings -> sitefinity_search_settings (find a setting by words), sitefinity_list_config_sections, sitefinity_get_config_section. " +
+            "sitefinity_clear_cache and sitefinity_recycle_app change state and only run where both this server's config and the " +
+            "Sitefinity admin allow write operations; never call them without the user asking.";
     })
     .WithStdioServerTransport()
     .WithToolsFromAssembly()
     .WithResourcesFromAssembly()
+    // Opt-in: serve the bundled Agent Skills over the MCP Skills extension (SEP-2640).
+    .WithEmbeddedSkills(options.ServeSkills)
     // API key validation filter — runs before every tool call
     .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (context, cancellationToken) =>
     {
@@ -145,14 +159,22 @@ builder.Services
             }
         }
 
-        // Tools that don't need a running Sitefinity, plus check_status (which has its own polling and is
-        // where an IP denial is explained) — they skip the readiness wait and the IP-denial refusal.
-        var localOnlyTools = new HashSet<string>(StringComparer.Ordinal)
+        // Tools that only read this server's own config never talk to Sitefinity, so they don't wait on a
+        // ping at all: switching away from a broken environment must work even when that site is down.
+        var pureLocalTools = new HashSet<string>(StringComparer.Ordinal)
         {
             "sitefinity_list_environments",
-            "sitefinity_set_default_environment",
-            "sitefinity_check_status"
+            "sitefinity_set_default_environment"
         };
+
+        if (pureLocalTools.Contains(context.Params.Name))
+        {
+            return await InvokeWithBootstrapGuard();
+        }
+
+        // check_status has its own polling and is where an IP denial, a disabled plugin or a throttle is
+        // explained, so it skips the readiness wait and those refusals.
+        var isStatusTool = string.Equals(context.Params.Name, "sitefinity_check_status", StringComparison.Ordinal);
 
         CallToolResult? DescribeRefusal(ApiKeyValidationResult outcome)
         {
@@ -165,10 +187,15 @@ builder.Services
                        "Update the key in Sitefinity Admin > Settings > Advanced > McpSettings " +
                        "to match your config file, or vice versa.";
             }
-            else if (outcome == ApiKeyValidationResult.IpDenied && !localOnlyTools.Contains(context.Params.Name))
+            else if (outcome == ApiKeyValidationResult.IpDenied && !isStatusTool)
             {
                 text = validator.GetDenialMessage(targetEnvironment)
                     ?? "MCP access denied by the Sitefinity IP restriction (Admin > Advanced > McpSettings > IP Restrictions).";
+            }
+            else if ((outcome is ApiKeyValidationResult.Disabled or ApiKeyValidationResult.Throttled) && !isStatusTool)
+            {
+                text = validator.GetDenialMessage(targetEnvironment)
+                    ?? "Sitefinity refused the MCP request. Run sitefinity_check_status for details.";
             }
 
             if (text is null)
@@ -194,8 +221,8 @@ builder.Services
 
         if (result == ApiKeyValidationResult.Unreachable)
         {
-            // Tools that don't need a running Sitefinity — skip waiting
-            if (localOnlyTools.Contains(context.Params.Name))
+            // check_status does its own waiting and reporting
+            if (isStatusTool)
             {
                 return await InvokeWithBootstrapGuard();
             }
@@ -216,21 +243,22 @@ builder.Services
                     return refusal;
                 }
 
-                // Ready + Valid — proceed normally, no warning needed
-                return await InvokeWithBootstrapGuard();
+                // Ready now: fall through to the capability check below rather than skipping it.
             }
-
-            // Still unreachable after waiting — warn but allow (so local log tools still work)
-            var innerResult = await InvokeWithBootstrapGuard();
-            var warning = new TextContentBlock
+            else
             {
-                Text = "[Warning] Sitefinity did not become ready after waiting 90 seconds. " +
-                       "Remote tools may fail. Local log tools will still work if logsPath is configured.\n\n"
-            };
-            var combined = new List<ContentBlock> { warning };
-            combined.AddRange(innerResult.Content);
-            innerResult.Content = combined;
-            return innerResult;
+                // Still unreachable after waiting — warn but allow (so local log tools still work)
+                var innerResult = await InvokeWithBootstrapGuard();
+                var warning = new TextContentBlock
+                {
+                    Text = "[Warning] Sitefinity did not become ready after waiting 90 seconds. " +
+                           "Remote tools may fail. Local log tools will still work if logsPath is configured.\n\n"
+                };
+                var combined = new List<ContentBlock> { warning };
+                combined.AddRange(innerResult.Content);
+                innerResult.Content = combined;
+                return innerResult;
+            }
         }
 
         // Per-capability roster (Admin > Advanced > McpSettings). Courtesy layer only — the plugin

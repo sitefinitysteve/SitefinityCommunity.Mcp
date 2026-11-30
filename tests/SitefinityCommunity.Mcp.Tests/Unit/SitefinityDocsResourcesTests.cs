@@ -9,8 +9,7 @@ public sealed class SitefinityDocsResourcesTests
     [Fact]
     public void EmbeddedResource_Exists()
     {
-        var assembly = typeof(SitefinityDocsResources).Assembly;
-        using var stream = assembly.GetManifestResourceStream("SitefinityCommunity.Mcp.Docs.WidgetDesignerAttributes.md");
+        using var stream = SitefinityCommunity.Mcp.Skills.EmbeddedSkills.OpenFile(SitefinityDocsResources.SkillFile);
 
         Assert.NotNull(stream);
         Assert.True(stream.Length > 0);
@@ -38,6 +37,24 @@ public sealed class SitefinityDocsResourcesTests
         Assert.Contains("## Content Selectors", result);
         Assert.Contains("## KnownFieldTypes Reference", result);
         Assert.Contains("## Links (LinkModel)", result);
+    }
+
+    [Fact]
+    public void GetWidgetDesignerAttributes_Serves_The_Skill_Without_Its_Frontmatter()
+    {
+        var result = SitefinityDocsResources.GetWidgetDesignerAttributes();
+
+        Assert.DoesNotContain("name: sitefinity-designer-attributes", result);
+        Assert.False(result.StartsWith("---", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("---\nname: x\ndescription: y\n---\n\n# Title\nbody", "# Title\nbody")]
+    [InlineData("# No frontmatter\nbody", "# No frontmatter\nbody")]
+    [InlineData("---\nunterminated", "---\nunterminated")]
+    public void StripFrontmatter_Removes_Only_A_Leading_Yaml_Block(string input, string expected)
+    {
+        Assert.Equal(expected, SitefinityDocsResources.StripFrontmatter(input));
     }
 
     [Fact]

@@ -25,7 +25,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
     public static class McpPluginInfo
     {
         /// <summary>Semantic version of this plugin source drop.</summary>
-        public const string Version = "3.9.0";
+        public const string Version = "3.10.0";
     }
 
     /// <summary>

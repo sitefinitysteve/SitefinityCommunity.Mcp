@@ -86,6 +86,11 @@ public static class PluginInstaller
             written.Add(fileName);
         }
 
+        foreach (var removed in RemoveStaleSources(destDir, written))
+        {
+            Console.WriteLine($"  removed  {removed} (no longer part of the plugin)");
+        }
+
         UpdateProjectFile(target, written);
         PrintGlobalAsaxInstructions(target);
         return 0;
@@ -106,6 +111,31 @@ public static class PluginInstaller
     }
 
     /// <summary>
+    /// Deletes <c>.cs</c> files in the plugin folder that the current plugin no longer ships (a file
+    /// renamed or removed between versions). Left behind, an SDK-style project would still compile
+    /// them, and in a classic project they are orphans that confuse the next person. Only touches
+    /// our own folder. Returns the names removed.
+    /// </summary>
+    internal static List<string> RemoveStaleSources(string destDir, IReadOnlyCollection<string> current)
+    {
+        var keep = new HashSet<string>(current, StringComparer.OrdinalIgnoreCase);
+        var removed = new List<string>();
+
+        foreach (var path in Directory.GetFiles(destDir, "*.cs"))
+        {
+            var name = Path.GetFileName(path);
+
+            if (!keep.Contains(name))
+            {
+                File.Delete(path);
+                removed.Add(name);
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
     /// Registers each plugin file as a <c>Compile</c> item in the target's .csproj (classic,
     /// non-SDK projects need explicit includes), pruning stale entries from earlier versions.
     /// SDK-style projects glob sources automatically, so those are left untouched.
@@ -120,14 +150,32 @@ public static class PluginInstaller
             return;
         }
 
+        var result = UpdateProjectXml(csproj, files);
+
+        if (result is null)
+        {
+            Console.WriteLine($"  {Path.GetFileName(csproj)} is SDK-style — sources are globbed automatically, no edit needed.");
+            return;
+        }
+
+        Console.WriteLine($"  {Path.GetFileName(csproj)}: {files.Count} Compile entries registered ({result.Value} stale pruned).");
+    }
+
+    /// <summary>
+    /// Rewrites the project's plugin <c>Compile</c> entries in place. Idempotent: running it twice
+    /// leaves the file unchanged, because an <c>ItemGroup</c> emptied by the prune is removed (with
+    /// the whitespace in front of it) and the fresh group takes its place. Returns the number of
+    /// stale entries pruned, or null for an SDK-style project (nothing to do).
+    /// </summary>
+    internal static int? UpdateProjectXml(string csproj, IReadOnlyCollection<string> files)
+    {
         var doc = XDocument.Load(csproj, LoadOptions.PreserveWhitespace);
         var root = doc.Root!;
         var ns = root.Name.Namespace;
 
         if (root.Attribute("Sdk") is not null)
         {
-            Console.WriteLine($"  {Path.GetFileName(csproj)} is SDK-style — sources are globbed automatically, no edit needed.");
-            return;
+            return null;
         }
 
         // Prune every existing entry under our folder, then re-add the current set.
@@ -136,9 +184,43 @@ public static class PluginInstaller
                 .StartsWith(RelativeDir + "\\", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        var touchedGroups = stale.Select(c => c.Parent).OfType<XElement>().Distinct().ToList();
+
         foreach (var entry in stale)
         {
+            // Take the indentation in front of the entry with it, or blank lines pile up.
+            if (entry.PreviousNode is XText indent && string.IsNullOrWhiteSpace(indent.Value))
+            {
+                indent.Remove();
+            }
+
             entry.Remove();
+        }
+
+        // A group that held only our entries is now empty (whitespace only). Remember where the first
+        // one sat so the fresh group goes back to the same spot, then drop the empty shells.
+        XNode? insertAfter = null;
+
+        foreach (var group in touchedGroups)
+        {
+            if (group.Elements().Any())
+            {
+                continue;
+            }
+
+            var previous = group.PreviousNode;
+
+            if (previous is XText gap && string.IsNullOrWhiteSpace(gap.Value))
+            {
+                insertAfter ??= gap.PreviousNode;
+                gap.Remove();
+            }
+            else
+            {
+                insertAfter ??= previous;
+            }
+
+            group.Remove();
         }
 
         // Hand-formatted whitespace: the document is loaded with PreserveWhitespace so the rest of
@@ -158,7 +240,11 @@ public static class PluginInstaller
         var lastCompileGroup = root.Elements(ns + "ItemGroup")
             .LastOrDefault(g => g.Elements(ns + "Compile").Any());
 
-        if (lastCompileGroup is not null)
+        if (insertAfter is not null && insertAfter.Parent == root)
+        {
+            insertAfter.AddAfterSelf(new XText("\n  "), itemGroup);
+        }
+        else if (lastCompileGroup is not null)
         {
             lastCompileGroup.AddAfterSelf(new XText("\n  "), itemGroup);
         }
@@ -168,7 +254,7 @@ public static class PluginInstaller
         }
 
         doc.Save(csproj);
-        Console.WriteLine($"  {Path.GetFileName(csproj)}: {files.Count} Compile entries registered ({stale.Count} stale pruned).");
+        return stale.Count;
     }
 
     private static void PrintGlobalAsaxInstructions(string target)

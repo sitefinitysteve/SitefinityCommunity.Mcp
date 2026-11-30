@@ -557,6 +557,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 "connectionstring", "connection", "password", "pwd", "secret", "apikey", "api_key",
                 "token", "credential", "salt", "thumbprint", "certificate", "privatekey", "encrypted",
                 "accountkey", "accesskey", "key",
+
+                // McpConfig's own access-control lists. The IP allowlist and trusted proxies map the
+                // network to a caller, and the exclusion lists would name exactly what is hidden.
+                "allowedipranges", "trustedproxies", "excludedsections", "excludedfields",
             };
 
             foreach (var m in markers)

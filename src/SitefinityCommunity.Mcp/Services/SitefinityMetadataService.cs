@@ -100,6 +100,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/site-info?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/site-info", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -112,6 +113,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/modules?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/modules", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -124,6 +126,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/dynamic-types?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/dynamic-types", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -164,6 +167,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/page-routes?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/page-routes", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -176,6 +180,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/api-routes?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/api-routes", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -220,6 +225,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
         var encoded = Uri.EscapeDataString(typeFullName);
         var response = await client.GetAsync(
             $"/RestApi/mcp/content?TypeFullName={encoded}&Take={take}&Skip={skip}&format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/content", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -233,6 +239,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/templates?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/templates", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -246,6 +253,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/taxonomies?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/taxonomies", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -274,6 +282,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/forms?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/forms", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -319,6 +328,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.GetAsync("/RestApi/mcp/config?format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/config", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -339,6 +349,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
         }
 
         var response = await client.GetAsync(url, ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/settings/search", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -441,6 +452,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
         var encoded = Uri.EscapeDataString(query);
         var kindQuery = string.IsNullOrEmpty(kind) ? string.Empty : $"&Kind={Uri.EscapeDataString(kind)}";
         var response = await client.GetAsync($"/RestApi/mcp/where-used?Query={encoded}{kindQuery}&format=json", ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/where-used", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();
@@ -487,6 +499,7 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
     {
         var client = CreateClient(environment);
         var response = await client.PostAsync("/RestApi/mcp/app/recycle?format=json", null, ct);
+        await this.ThrowIfEndpointMissingAsync(response, "/RestApi/mcp/app/recycle", environment, ct);
         await response.EnsureCapabilityEnabledAsync(ct);
         response.EnsureSuccessStatusCode();
         response.EnsureNotBootstrapping();

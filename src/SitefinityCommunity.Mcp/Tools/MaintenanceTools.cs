@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Models;
 using SitefinityCommunity.Mcp.Services;
 
@@ -56,7 +57,7 @@ public sealed class MaintenanceTools
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin is installed, the site is running, " +
                    $"and 'Allow Write Operations' is enabled in Admin > Advanced > McpSettings.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }
@@ -88,7 +89,7 @@ public sealed class MaintenanceTools
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin is installed, the site is running, " +
                    $"and 'Allow Write Operations' is enabled in Admin > Advanced > McpSettings.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }

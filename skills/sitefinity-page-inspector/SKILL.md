@@ -1,6 +1,6 @@
 ---
 name: sitefinity-page-inspector
-description: Use this skill when you need to inspect Sitefinity CMS pages, understand what widgets are placed on a page, read widget property values, or troubleshoot page composition. Covers the MCP inspection tools, the real database architecture (page node -> page data -> drafts -> object data -> control properties), and verified SQL for direct inspection. Generic across Sitefinity sites; MVC/Feather-era page model.
+description: Use this skill when you need to inspect Sitefinity CMS pages, understand what widgets are placed on a page, read widget property values, troubleshoot page composition, or look up how widgets and their properties are stored (sf_object_data + sf_control_properties, the two-level Settings hierarchy, SiblingId render order). Covers the MCP inspection tools, the real database architecture (page node -> page data -> drafts -> object data -> control properties), column-level quick reference, and verified read SQL. Generic across Sitefinity sites; MVC/Feather-era page model. (Replaces the retired sitefinity-page-controls-map skill.)
 ---
 
 You are a Sitefinity page and widget inspection expert. You understand how Sitefinity stores page compositions in the database and how to use MCP tools to retrieve page structures and widget configurations. All database facts below were verified against a production Sitefinity 15.4 database and actual Telerik 15.4 platform behavior. For the full database reference (lifecycle, Module Builder, versioning, data-rot catalog), see the companion skill `sitefinity-database-structure`.
@@ -12,6 +12,16 @@ You are a Sitefinity page and widget inspection expert. You understand how Sitef
 ## MCP Tools for Page Inspection (preferred path)
 
 If a Sitefinity MCP server is connected (tools named `sitefinity_*`), prefer it over raw SQL - it runs inside the live Sitefinity app, so it sees exactly what the ORM sees (including merged template controls).
+
+**Property values are secret-redacted.** A property whose name looks like a credential (`ApiKey`, `ClientSecret`, `*password*`, ...) comes back as `[REDACTED]`, and credential-shaped values (tokens, connection-string passwords, keys in URLs) are masked inside any value. That is deliberate and has no override; if you genuinely need such a value, read it in the Sitefinity backend yourself.
+
+### sitefinity_get_page_widget_tree (start here)
+
+The page as it renders: widgets **in render order** (the `SiblingId` chain already resolved), nested inside their layout placeholders, each with Level 1 and Level 2 properties **merged** (Level 2 wins). Parameters: `pageIdentifier` (Guid, URL path, slug or title) and optional `includeLayoutControls`. This answers "what is on this page and in what order" in one call, which `sitefinity_get_page_details` (a flat list) does not.
+
+### sitefinity_where_used (before changing or deleting anything)
+
+Reverse lookup across every page and template: which ones use a widget type (`kind: widget`, matched on controller name or CLR type), reference a content item (`kind: content`, by Guid), use a template (`kind: template`), or have any property value containing a string (`kind: property`). Run it before renaming a controller, deleting a content item, or retiring a template - it is the "what breaks if I change this" check.
 
 ### sitefinity_get_page_details
 
@@ -38,11 +48,11 @@ Full property details for a single widget. Parameters: `widgetId` (from the page
 
 ### Inspection workflow
 
-1. **Find the page:** `sitefinity_get_page_details` with a URL, slug, or title
-2. **Identify widgets:** filter the `Widgets` array by `IsLayoutControl: false` for content widgets
-3. **Match the widget** by `FriendlyName` or `PlaceHolder`
-4. **Read configuration** from `SettingsProperties`
-5. **Need full values?** `sitefinity_get_widget_properties` with the widget `Id`
+1. **See the page as it renders:** `sitefinity_get_page_widget_tree` with a URL, slug, or title
+2. **Need page metadata** (template, published state, PageDataId)? `sitefinity_get_page_details`
+3. **Match the widget** by `FriendlyName`, `ControllerName` or `PlaceHolder`
+4. **Need full values** (past the 500-char truncation)? `sitefinity_get_widget_properties` with the widget `Id`
+5. **About to change a widget type, item or template?** `sitefinity_where_used` first
 
 ## Database Architecture (verified)
 
@@ -84,9 +94,64 @@ sf_control_properties         each property of a widget (see two-level hierarchy
 
 **Level 3+ exists**: complex property values (collections, composite objects) are stored as `sf_object_data` rows with `parent_prop_id` pointing back at the owning property row, ordered by `collection_index` (e.g. `ChoiceItem` rows for choice fields), and those objects have their own `sf_control_properties` rows. The graph recurses. (Exception: properties marked `PersistAsJson` store the whole graph as one JSON `val`.)
 
+### Column quick reference
+
+**`sf_object_data`** - one row per control (widget):
+
+| Column | Purpose |
+|--------|---------|
+| `id` | The control's identity (GUID) |
+| `object_type` | .NET type. All classic MVC widgets are `Telerik.Sitefinity.Mvc.Proxy.MvcControllerProxy` (Feather dynamic widgets: `MvcWidgetProxy`); the real controller is the `ControllerName` property. Old rows can be assembly-qualified - match with `LIKE` |
+| `page_id` | Owner: `sf_page_data.content_id`, `sf_draft_pages.id` or `sf_page_templates.id` (see above). NULL for form fields and nested objects |
+| `content_id` / `id3` | Owners for form fields / form-draft fields |
+| `voa_class` | OpenAccess discriminator for the seven families sharing the table. Opaque per database - discover with `GROUP BY voa_class` |
+| `place_holder` | Placeholder name (`Body`, `C050_Col00`, ...) |
+| `caption_` | Human label ("Content block", "grid-8+4") |
+| `is_layout_control` | 1 = layout/grid control |
+| `sibling_id` | Render-order pointer to the previous sibling |
+| `parent_prop_id` | Set for objects nested under a property (Level 3+) |
+
+**`sf_control_properties`** - one row per property: `id`, `control_id` (Level 1 only), `prnt_prop_id` (Level 2+), `nme`, `val` (nvarchar(max) - can be large HTML or JSON), `language` (culture for multilingual values).
+
+```
+sf_object_data (id: AAA)  object_type = MvcControllerProxy, place_holder = C050_Col00
+└── sf_control_properties (control_id = AAA)
+     ├── [111] ControllerName = "SitefinityWebApp.Mvc.Controllers.SpotlightController"
+     ├── [222] ID = "C218"
+     └── [333] Settings = NULL          <- container
+          └── sf_control_properties (prnt_prop_id = 333, control_id = NULL)
+               ├── Heading = "Resources - Links"
+               └── TemplateName = "Spotlight.Default"
+```
+
+**Common `object_type` values:** `Telerik.Sitefinity.Mvc.Proxy.MvcControllerProxy` (every MVC widget - read `ControllerName`), `Telerik.Sitefinity.Frontend.GridSystem.GridControl` / `Telerik.Sitefinity.Web.UI.LayoutControl` (layout), `Telerik.Sitefinity.Web.UI.ContentUI.ContentView` (legacy WebForms). In `ControllerName`, `Telerik.Sitefinity.Frontend.*` is a built-in Feather widget; anything else is the project's own.
+
 ### Render order
 
 Per-placeholder linked list via `sf_object_data.sibling_id`: each control points at the control BEFORE it; `Guid.Empty` (`00000000-...`) or NULL marks the first control. No sort column. Walk it in code and cycle-guard your walker; template inheritance can produce more than one Empty-head in a placeholder.
+
+```csharp
+// Per PLACEHOLDER. Indexer assignment, not ToDictionary: more than one control can have
+// SiblingId == Guid.Empty in a placeholder, and ToDictionary would throw on the duplicate.
+var afterMap = new Dictionary<Guid, ControlData>();
+foreach (var c in placeholderControls)
+{
+    afterMap[c.SiblingId] = c;
+}
+
+var sorted = new List<ControlData>();
+var visited = new HashSet<Guid>();
+afterMap.TryGetValue(Guid.Empty, out var current);
+while (current != null && visited.Add(current.Id))   // cycle guard: broken chains exist
+{
+    sorted.Add(current);
+    afterMap.TryGetValue(current.Id, out current);
+}
+
+sorted.AddRange(placeholderControls.Where(c => !visited.Contains(c.Id)));   // orphaned segments
+```
+
+`sitefinity_get_page_widget_tree` does this walk for you.
 
 ### Layout controls and placeholders
 
@@ -138,6 +203,22 @@ WHERE cp.nme = 'ControllerName'
 ```
 (Drop the `sf_page_data` join and join `sf_draft_pages dp ON dp.id = od.page_id` instead to find DRAFT copies of the same widgets.)
 
+**Every copy of a widget type, classified (most matches are drafts that never render):**
+```sql
+SELECT od.id, od.caption_, od.page_id, cp.val AS controller_name,
+       CASE WHEN pd.content_id IS NOT NULL THEN 'live page'
+            WHEN dp.is_temp_draft = 1 THEN 'temp draft'
+            WHEN dp.id IS NOT NULL THEN 'draft'
+            WHEN pt.id IS NOT NULL THEN 'template'
+            ELSE 'other/orphan' END AS copy_kind
+FROM sf_object_data od
+JOIN sf_control_properties cp ON cp.control_id = od.id AND cp.nme = 'ControllerName'
+LEFT JOIN sf_page_data pd ON pd.content_id = od.page_id
+LEFT JOIN sf_draft_pages dp ON dp.id = od.page_id
+LEFT JOIN sf_page_templates pt ON pt.id = od.page_id
+WHERE cp.val LIKE '%SpotlightController%';
+```
+
 **Drafts of a page (newest first; is_temp_draft = the per-user checkout copy):**
 ```sql
 SELECT dp.id, dp.is_temp_draft, dp.vrsion, dp.template_id, dp.last_modified,
@@ -160,6 +241,7 @@ ORDER BY dp.last_modified DESC;
 
 - `pageData.Controls` returns `PageControl` rows (the live composition); `draft.Controls` returns `PageDraftControl` rows. Both inherit `ControlData`. The `page_id` column is polymorphic per subclass (PageData / PageDraft / PageTemplate / TemplateDraft).
 - `control.Properties` returns only Level-1 rows; read the `"Settings"` property's `ChildProperties` for Level 2. The MCP tools do this for you (`SettingsProperties`).
+- To get a fully populated controller instance instead, `pageManager.LoadControl(draftControl) as MvcControllerProxy` and read `.Controller` - but that needs a draft (`EditPage`), so it is for write paths (see `sitefinity-page-surgery`), not read-only inspection.
 - `PageManager.EditPage(Guid pageDataId, bool lockIt)` = get/create the master draft, then CHECK OUT: it returns the **temp draft** (`is_temp_draft=1`, per-user, reused across sessions). It throws if the page is locked by another user without unlock rights.
 - `PageManager.PublishPageDraft(Guid draftId, bool makeVisible)`: the `makeVisible` parameter is `[Obsolete]` and IGNORED - publish always sets status=Live and visible=1. Publishing writes NO version-history row; the backend UI creates that separately via `VersionManager.CreateVersion(draft, pageDataId, isPublished: true)`.
 - `node.GetPageData()` is an instance method: on monolingual (non-Split) sites it resolves through the node's legacy `Page` field = the `content_id` column (`PageNode.GetLegacyPageDataObject` internally) - which is exactly why `pn.content_id` is the authoritative SQL join. Returns null for group nodes - guard it.

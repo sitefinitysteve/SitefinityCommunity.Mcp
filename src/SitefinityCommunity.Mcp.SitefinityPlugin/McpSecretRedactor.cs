@@ -6,6 +6,11 @@
 // targeting .NET Framework 4.8 (non-source-generated Regex).
 // ============================================================================
 
+#if NET
+// Only the MCP test project (nullable enabled) defines NET; .NET Framework builds skip this block.
+#nullable disable
+#endif
+
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -27,7 +32,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             "token", "accesstoken", "access_token", "refreshtoken", "refresh_token",
             "clientsecret", "client_secret", "connectionstring", "connection_string",
             "privatekey", "private_key", "smtppassword", "bearer", "authorization",
-            "cookie", "x-api-key", "x_api_key",
+            "cookie", "x-api-key", "x_api_key", "appkey", "app_key",
         };
 
         private static readonly string[] SubstringDenyFragments =
@@ -63,6 +68,27 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         private static readonly Regex ConnStringPasswordPattern =
             new Regex(@"\b(Password|Pwd)\s*=\s*([^;""'\s]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex QuotedPasswordPattern =
+            new Regex(@"\b(Password|Pwd)\s*=\s*(""[^""]*""|'[^']*')", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BasicAuthPattern =
+            new Regex(@"\bBasic\s+(?=[A-Za-z0-9+/]*[0-9=])[A-Za-z0-9+/]{8,}={0,2}", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ApiKeyHeaderPattern =
+            new Regex(@"\b(X-MCP-API-Key|X-Api-Key|Api-Key|Ocp-Apim-Subscription-Key)\s*[:=]\s*[^\s;,&""']{6,}", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SharedAccessKeyPattern =
+            new Regex(@"\b(SharedAccessKey|SharedAccessSignature)\s*=\s*[^;\s""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex UrlSecretParamPattern =
+            new Regex(@"([?&;](?:api[_\-]?key|access_token|refresh_token|id_token|token|sig|client_secret|password|pwd|key|code))=([^&#\s""'<>]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex JsonSecretPropertyPattern =
+            new Regex(@"""([A-Za-z0-9_\-]*(?:password|passwd|pwd|secret|apikey|api_key|api-key|token|privatekey|private_key)[A-Za-z0-9_\-]*)""\s*:\s*""(?:[^""\\]|\\.)*""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PemPrivateKeyPattern =
+            new Regex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", RegexOptions.Compiled);
+
         public static bool IsDeniedKey(string key)
         {
             if (string.IsNullOrEmpty(key))
@@ -94,8 +120,11 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             }
 
             var s = input;
+            s = PemPrivateKeyPattern.Replace(s, "[REDACTED:private-key]");
             s = JwtPattern.Replace(s, "[REDACTED:jwt]");
             s = BearerPattern.Replace(s, m => m.Groups[1].Value + " [REDACTED:bearer]");
+            s = BasicAuthPattern.Replace(s, "Basic [REDACTED:basic]");
+            s = ApiKeyHeaderPattern.Replace(s, m => m.Groups[1].Value + ": [REDACTED:api-key]");
             s = AwsAccessKeyPattern.Replace(s, "[REDACTED:aws-key]");
             s = AwsSecretPattern.Replace(s, m => m.Groups[1].Value + "=[REDACTED:aws-secret]");
             s = InstrumentationKeyPattern.Replace(s, "InstrumentationKey=[REDACTED:appinsights]");
@@ -103,6 +132,10 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             s = SlackTokenPattern.Replace(s, "[REDACTED:slack]");
             s = GitHubTokenPattern.Replace(s, "[REDACTED:github]");
             s = AzureStorageKeyPattern.Replace(s, "AccountKey=[REDACTED:azure-storage]");
+            s = SharedAccessKeyPattern.Replace(s, m => m.Groups[1].Value + "=[REDACTED:sas]");
+            s = UrlSecretParamPattern.Replace(s, m => m.Groups[1].Value + "=[REDACTED]");
+            s = JsonSecretPropertyPattern.Replace(s, m => "\"" + m.Groups[1].Value + "\":\"[REDACTED]\"");
+            s = QuotedPasswordPattern.Replace(s, m => m.Groups[1].Value + "=[REDACTED]");
             s = ConnStringPasswordPattern.Replace(s, m => m.Groups[1].Value + "=[REDACTED]");
             return s;
         }

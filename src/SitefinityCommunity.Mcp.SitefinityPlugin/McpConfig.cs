@@ -115,7 +115,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             get { return (McpPermissionsToolElement)this["Permissions"]; }
         }
 
-        [ObjectInfo(Title = "Scheduled Tasks", Description = "Scheduler status and search index diagnostics (/mcp/scheduled-tasks, /mcp/search-indexes). Read-only: what is running right now, what runs next, and the health of each configured search index.")]
+        [ObjectInfo(Title = "Scheduled Tasks", Description = "Scheduler status and search index diagnostics (/mcp/scheduled-tasks, /mcp/search-indexes). Read-only: what is running right now, what has failed, and the health of each configured search index.")]
         [ConfigurationProperty("Tasks")]
         public McpTasksToolElement Tasks
         {

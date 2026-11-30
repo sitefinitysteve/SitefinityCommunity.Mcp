@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Text;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Services;
 
 namespace SitefinityCommunity.Mcp.Tools;
@@ -55,9 +57,9 @@ public sealed class SitefinityStatusTools
         {
             return "Status check was cancelled.";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error checking status: {ex.Message}";
+            throw new McpException($"Error checking status: {ex.Message}");
         }
     }
 
@@ -82,6 +84,16 @@ public sealed class SitefinityStatusTools
                 // predates version reporting" here would send the operator after the wrong problem.
                 sb.AppendLine($"MCP server version: {PluginVersionAdvisor.ServerVersion}");
                 sb.AppendLine("MCP access:  DENIED by the site's IP restriction.");
+                sb.AppendLine(this._apiKeyValidation.GetDenialMessage(environment) ?? string.Empty);
+                return;
+            }
+
+            if (access is ApiKeyValidationResult.Disabled or ApiKeyValidationResult.Throttled)
+            {
+                sb.AppendLine($"MCP server version: {PluginVersionAdvisor.ServerVersion}");
+                sb.AppendLine(access == ApiKeyValidationResult.Disabled
+                    ? "MCP access:  the plugin is installed but switched OFF."
+                    : "MCP access:  THROTTLED after repeated API key failures.");
                 sb.AppendLine(this._apiKeyValidation.GetDenialMessage(environment) ?? string.Empty);
                 return;
             }

@@ -15,6 +15,15 @@ public sealed class SitefinityMcpConfig
     public Dictionary<string, EnvironmentConfig> Environments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Serve the bundled Agent Skills over the MCP Skills extension (SEP-2640): <c>skills/list</c>,
+    /// <c>skills/get</c> and each skill file as a <c>skill://</c> resource. Off by default: the extension
+    /// is still Beta, the SDK API is experimental, and a client that doesn't support it would only
+    /// see a long resource list.
+    /// </summary>
+    [JsonPropertyName("serveSkills")]
+    public bool ServeSkills { get; set; }
+
+    /// <summary>
     /// Loads and validates configuration from the JSON file specified by SITEFINITY_MCP_CONFIG.
     /// </summary>
     public static SitefinityMcpConfig Load()

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Models;
 using SitefinityCommunity.Mcp.Services;
 
@@ -23,7 +24,7 @@ public sealed class PageTools
     [McpServerTool(Name = "sitefinity_get_page_details", Title = "Get Page Details", ReadOnly = true, UseStructuredContent = true)]
     [Description("Get detailed information about a specific CMS page as JSON. Returns page metadata, " +
                  "template name, and all widgets with their properties. " +
-                 "Accepts a page ID (Guid), URL path (e.g. '/ug/macdot'), URL slug, or page title.")]
+                 "Accepts a page ID (Guid), URL path (e.g. '/about-us/team'), URL slug, or page title.")]
     public async Task<PageDetailsResponse> GetPageDetails(
         [Description("Page identifier: Guid, URL path, URL slug, or page title")]
         string pageIdentifier,
@@ -40,7 +41,7 @@ public sealed class PageTools
         {
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }
@@ -70,7 +71,7 @@ public sealed class PageTools
         {
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }
@@ -98,7 +99,7 @@ public sealed class PageTools
         {
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }

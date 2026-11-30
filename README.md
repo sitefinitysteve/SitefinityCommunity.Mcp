@@ -24,7 +24,7 @@ It's open source and community-driven — contributions, ideas, and feedback are
 - **Forms & Submissions** — List forms, inspect field definitions, and page through submissions — with admin-side privacy controls (definitions-only mode, and excluded fields that are stripped before redaction and search so they can never leak)
 - **Settings Search** — Full-text search across every Advanced Settings screen via the backend Lucene index
 - **Page Inspector** — List all CMS page routes (via Sitemap API for performance), get full page details including template name, all widgets, and their configured properties
-- **Route Discovery** — Browse CMS page routes with URL evaluation warnings, ServiceStack API routes, and OData entity sets
+- **Route Discovery** — Browse CMS page routes with their published state, ServiceStack API routes, and OData entity sets
 - **Config Reader** — List and dump Sitefinity configuration sections (credential-like values always redacted)
 - **Where-Used** — Reverse lookup of every page/template that references a widget type, content item, or template — the safety check before a refactor
 - **Permissions Inspector** — Effective per-role permissions on a page or content item, including parent inheritance
@@ -138,6 +138,7 @@ Create `sitefinity-mcp.json` somewhere on your machine (keep it gitignored — i
 - **`logsPath`** — set this when Sitefinity runs on the same machine (local mode). Omit it for remote servers — logs are fetched via HTTP through the plugin instead
 - **`url`** — required for every environment
 - **`allowWriteOperations`** — optional, default `false`. Set to `true` to permit the write tools (`sitefinity_clear_cache`, `sitefinity_recycle_app`) for this environment. Ignored for prod-like names, and also requires **Allow Write Operations** enabled in the Sitefinity admin
+- **`serveSkills`** — optional, top-level (next to `defaultEnvironment`), default `false`. Serves the bundled skills over MCP itself; see [Skills over MCP](#skills-over-mcp-experimental) below
 
 ### Step 6 — Configure your AI client
 
@@ -192,6 +193,14 @@ Ask Claude: *"Check if Sitefinity is running"* — it will call `sitefinity_chec
 
 The repo ships **18 curated skills** that teach AI agents how to think about Sitefinity widgets, pages, data access, and tooling. They follow the open [Agent Skills](https://agentskills.io) standard (`skills/<name>/SKILL.md`), so they install into Claude Code, Codex, Cursor, and GitHub Copilot.
 
+#### Skills over MCP (experimental)
+
+<a id="skills-over-mcp-experimental"></a>
+
+The server can also **serve** the skills itself, through the MCP Skills extension ([SEP-2640](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2640-skills-extension.md)): set `"serveSkills": true` at the top level of `sitefinity-mcp.json`. The skills are built into the server binary, so they always match the server version, update with it, and a retired skill simply stops being listed. Each file is served as a `skill://<name>/<path>` resource with a SHA-256 manifest the client verifies.
+
+It is **off by default** because the extension is still Beta and the C# SDK marks its API experimental. Most importantly, **few MCP clients consume it yet**; check the [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) for yours. A client that doesn't support it just sees ~56 extra resources, so leave it off until yours does, and keep using `npx skills` or `install-skills.ps1` meanwhile. The two routes can coexist.
+
 #### Recommended — `npx skills` (no clone, cross-platform)
 
 The [`skills`](https://github.com/vercel-labs/skills) CLI auto-discovers every `skills/*/SKILL.md` in the repo — no clone, no manifest, works on Windows / macOS / Linux. It also drives updates.
@@ -215,7 +224,7 @@ npx skills update -y
 
 **`-g` is almost always what you want.** Without it the CLI installs into the *current directory*, dropping `.agents/skills/` and `.claude/skills/` into whatever repo you happen to be standing in — 40-odd untracked files your agent then wants to commit. Agents merge the global and project scopes, so a global install is available in every project anyway. Reserve the project-scoped form for skills that genuinely belong to one repo.
 
-**`npx skills update` only updates skills you already have — it never adds new ones.** When a release ships a new skill, re-run `add` to pick it up. It also *reports* skills deleted upstream but won't remove them in non-interactive mode (`-y`, or from a wrapper script), so delete those folders by hand when you see the warning.
+**`npx skills update` only updates skills you already have — it never adds new ones.** When a release ships a new skill, re-run `add` to pick it up. It also *reports* skills deleted upstream but won't remove them in non-interactive mode (`-y`, or from a wrapper script), so delete those folders by hand when you see the warning. A merged skill keeps its old folder for a few releases as a one-paragraph "retired" placeholder, so `update` replaces the stale content even before you clean up (currently: `sitefinity-page-controls-map`, merged into `sitefinity-page-inspector`). `install-skills.ps1` deletes retired skills for you.
 
 Valid agent names are `claude-code`, `codex`, `cursor`, and `github-copilot`. Claude Code lands the skills in `.claude/skills/`; the other agents share a canonical `.agents/skills/` copy that the CLI wires up for you. Add `--copy` to copy files instead of symlinking (Windows without Developer Mode).
 
@@ -245,16 +254,16 @@ Start with **`sitefinity-best-practices`** — it's the read-this-first entry po
 | `sitefinity-designer-attributes` | Full reference for autogenerated widget designer field attributes |
 | `sitefinity-servicestack-api` | Build JSON/REST `/RestApi` services; fix DateTime serialization |
 | `sitefinity-odata-services` | Query native and dynamic module content via the built-in `/api/default` OData service - zero code |
-| `sitefinity-adminapp-extensions` | Angular AdminApp custom field editors for the backend UI |
+| `sitefinity-adminapp-extensions` | Extend the Angular AdminApp backend UI: custom field editors, commands, grid columns, item hooks, rich-text toolbar, designer overrides, themes |
 | `sitefinity-vue3-vite8-guide` | Add a Vue 3 + Vite 8 + Tailwind frontend to Sitefinity |
 | `sitefinity-react-vite8-guide` | Add a React 19 + Vite 8 + Tailwind frontend to classic Sitefinity MVC (React root lifecycle in the page editor, error boundaries with a pluggable reporting sink, HMR dev server) |
 | `sitefinity-api-helpers` | Verified cheat sheet of Sitefinity's built-in helpers (ToSitefinityUITime, GetValue/SetValue, GetRelatedItems, lifecycle, media URLs, ClaimsManager, IsGranted, design/index mode) with 15.4 signatures |
 | `sitefinity-poco-generator` | Generate strongly-typed C# POCOs from Module Builder types |
-| `sitefinity-page-inspector` | Inspect page widgets and their configured property values |
-| `sitefinity-page-controls-map` | Quick map of how pages store widgets and properties |
+| `sitefinity-page-inspector` | Inspect page widgets and their configured property values; quick map of how pages store widgets and properties (absorbed `sitefinity-page-controls-map`) |
 | `sitefinity-page-surgery` | Write migration code to change pages, widgets, templates |
 | `sitefinity-database-structure` | Grounded reference for the Sitefinity CMS database structure |
 | `sitefinity-dynamic-content-sql` | Flatten any Module Builder type into one SQL result set (taxonomy, choices, related items, addresses as JSON) as a query, stored procedure or view, plus the matching C# row class |
+| `sitefinity-incident-triage` | Operator playbook for an erroring, slow or crashed site: the order to run the MCP diagnostics in and how to read them |
 | `sitefinity-binding-doctor` | Diagnose and fix .NET assembly binding YSOD errors |
 | `sitefinity-cli-build` | Build, test, and package a Sitefinity solution from the CLI |
 | `sitefinity-debloat-repo` | Stop committing build artifacts; make them reproducible; purge git bloat |
@@ -275,7 +284,8 @@ Start with **`sitefinity-best-practices`** — it's the read-this-first entry po
 | `sitefinity_list_modules` | All installed modules with type, status, startup type |
 | `sitefinity_list_dynamic_types` | Module Builder types grouped by module with field counts |
 | `sitefinity_get_type_fields` | Field definitions for a specific dynamic type |
-| `sitefinity_list_page_routes` | All CMS page routes via Sitemap API (fast, cached). Includes URL evaluation warnings for pages with dynamic routing |
+| `sitefinity_get_module_structure` | Full Module Builder module tree: nested parent/child types with their fields and CLR type hints (ready for writing POCOs) |
+| `sitefinity_list_page_routes` | Every frontend page of the current site with its URL, additional URLs, depth and published/draft state (one direct query; deleted pages excluded) |
 | `sitefinity_list_api_routes` | ServiceStack REST API routes and OData entity sets |
 | `sitefinity_get_page_details` | Full page detail by ID, URL path, slug, or title. Returns page metadata, template name, and every widget on the page with its configured properties (including Level 2 Settings children) |
 | `sitefinity_get_widget_properties` | Full property details for a single widget by GUID + page identifier. Returns both Level 1 properties and Level 2 Settings children (designer field values, content, etc.) with higher truncation limits |
@@ -303,7 +313,7 @@ Start with **`sitefinity-best-practices`** — it's the read-this-first entry po
 
 The page tools give your AI assistant visibility into Sitefinity's CMS page structure — something that's otherwise locked inside the database and only visible through the Sitefinity backend UI.
 
-**`sitefinity_list_page_routes`** — Uses Sitefinity's **Sitemap API** (`FrontendSiteMap` provider) for performance. The sitemap is an in-memory cached representation of the page tree, so listing hundreds of pages is fast without hitting `PageManager` queries. Returns each page's URL, title, depth in the tree, and flags pages that use dynamic URL evaluation (which can cause routing surprises).
+**`sitefinity_list_page_routes`** — Queries the current site's frontend page nodes directly through `PageManager` in one round trip (the older `FrontendSiteMap` walk timed out on large sites). Returns each page's URL, additional URLs, title, depth in the tree, and whether it is published or a draft. Pages in the recycle bin are excluded. URL-evaluation mode is not inspected, because reading it means loading every page's data.
 
 **`sitefinity_get_page_details`** — Returns everything about a single page: metadata (ID, title, URL, template name, published status) and **every widget placed on the page** with their configured properties. Each widget includes its GUID, CLR type, placeholder location, caption, whether it's a layout control, Level 1 properties, and Level 2 Settings children (the actual designer field values). Accepts flexible lookup by:
 - **Page ID** (Guid) — `fefefa59-f39a-4ac9-bf2f-a54d005f135d`
@@ -434,9 +444,9 @@ completely different commands, so they drift — and a stale plugin shows up as 
 failing with 404s. `/mcp/ping` now reports the plugin's version, so **the server tells you when the
 site's plugin is stale**. Run `sitefinity_check_status` and it prints both versions plus a verdict.
 
-The verdict is never just "out of date" — it carries the fix. A plugin behind the server gets the four
-steps (pull the repo at the matching tag, re-run `install-plugin.ps1 -Target "<your Sitefinity web
-project>"`, rebuild the solution, recycle the app pool). A server behind the plugin gets
+The verdict is never just "out of date" — it carries the fix. A plugin behind the server gets three
+steps (run `sitefinity-comm-mcp update-plugin --target "<your Sitefinity web project>"`, which installs
+the plugin sources matching the server, rebuild the solution, recycle the app pool). A server behind the plugin gets
 `npm install -g sitefinity-comm-mcp@latest` and a client restart. A plugin from 3.5.0 or earlier
 reports no version at all and is named as such. The same advice appears in the error whenever a plugin
 endpoint answers 404.
@@ -446,13 +456,13 @@ endpoint answers 404.
 **Everything this server hands to an LLM is scrubbed first.** Two mirrored redactors do the work — `McpSecretRedactor.cs` inside Sitefinity (so secrets never leave the server) and `Security/SecretRedactor.cs` in the MCP server (for logs read straight off the filesystem in local mode). Both apply the same two layers:
 
 1. **Field-name deny-list** — a value keyed by `Password`, `ApiKey`, `Secret`, `Token`, `Authorization`, or anything containing `*secret*` / `*password*` is replaced wholesale with `[REDACTED]`.
-2. **Value-pattern scanner** — embedded JWTs, bearer headers, AWS keys, GitHub PATs, Slack and OpenAI tokens, Azure storage keys, App Insights instrumentation keys, and `Password=…` connection-string fragments become `[REDACTED:<kind>]` regardless of what they're keyed by.
+2. **Value-pattern scanner** — embedded JWTs, bearer and Basic auth headers, API-key headers (including `X-MCP-API-Key`), AWS keys, GitHub PATs, Slack and OpenAI tokens, Azure storage keys, SAS signatures and `SharedAccessKey=` values, credential-shaped URL query parameters (`?apikey=`, `&token=`, `&sig=`), credential-named JSON properties, PEM private-key blocks, App Insights instrumentation keys, and quoted or unquoted `Password=…` connection-string fragments become `[REDACTED…]` regardless of what they're keyed by.
 
-This covers log tools, page/widget properties, form submissions, `list_content`, the config reader, the settings search, and every incident source.
+This covers log tools (local and remote), page/widget properties, `where_used`, form submissions and the form-field debug dump, the config reader, the settings search, and every incident source. `list_content` returns only titles, URLs, status and dates, never field values.
 
 **Redaction is unconditional. There is no flag to disable it, in any environment, including dev.** A raw secret in an LLM context is a leak — it can be logged, cached, or absorbed into model training data — so the server never emits one. The config reader over-redacts on purpose: anything credential-shaped is withheld even if it wasn't actually a secret.
 
-**Search can't be used as an oracle.** Wherever a search or filter term is matched — `sitefinity_list_form_responses`'s `searchTerm`, `sitefinity_investigate_incident`'s `query` — matching runs **after** redaction. You cannot confirm a redacted value by searching for it.
+**Search can't be used as an oracle.** Wherever a search or filter term is matched — `sitefinity_search_logs`'s `pattern`, `sitefinity_where_used`'s property search, `sitefinity_list_form_responses`'s `searchTerm`, `sitefinity_investigate_incident`'s `query` — matching runs **after** redaction. You cannot confirm a redacted value by searching for it, and the settings search never reports how many hits a hidden section removed.
 
 **Incident sources specifically:**
 

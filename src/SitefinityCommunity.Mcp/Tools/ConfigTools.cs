@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Models;
 using SitefinityCommunity.Mcp.Services;
 
@@ -39,7 +40,7 @@ public sealed class ConfigTools
         {
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }
@@ -75,7 +76,7 @@ public sealed class ConfigTools
         {
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin (v2.0.0+) is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }
@@ -123,7 +124,7 @@ public sealed class ConfigTools
         {
             throw new McpException($"Error: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
             throw new McpException($"Error: {ex.Message}");
         }

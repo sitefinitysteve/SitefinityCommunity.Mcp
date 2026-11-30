@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Text;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using SitefinityCommunity.Mcp.Extensions;
 using SitefinityCommunity.Mcp.Services;
 
 namespace SitefinityCommunity.Mcp.Tools;
@@ -54,11 +56,11 @@ public sealed class ContentTypeTools
         }
         catch (HttpRequestException ex)
         {
-            return $"Error listing dynamic types: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.";
+            throw new McpException($"Error listing dynamic types: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error listing dynamic types: {ex.Message}";
+            throw new McpException($"Error listing dynamic types: {ex.Message}");
         }
     }
 
@@ -103,11 +105,11 @@ public sealed class ContentTypeTools
         }
         catch (HttpRequestException ex)
         {
-            return $"Error fetching module structure: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.";
+            throw new McpException($"Error fetching module structure: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error fetching module structure: {ex.Message}";
+            throw new McpException($"Error fetching module structure: {ex.Message}");
         }
     }
 
@@ -216,11 +218,11 @@ public sealed class ContentTypeTools
         }
         catch (HttpRequestException ex)
         {
-            return $"Error fetching type fields: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.";
+            throw new McpException($"Error fetching type fields: {ex.Message}. Ensure the Sitefinity plugin is installed and the site is running.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
         {
-            return $"Error fetching type fields: {ex.Message}";
+            throw new McpException($"Error fetching type fields: {ex.Message}");
         }
     }
 }
