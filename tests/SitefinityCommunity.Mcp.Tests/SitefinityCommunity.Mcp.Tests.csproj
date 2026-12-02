@@ -26,6 +26,7 @@
     <Compile Include="..\..\src\SitefinityCommunity.Mcp.SitefinityPlugin\McpPermissionVisibility.cs" Link="Plugin\McpPermissionVisibility.cs" />
     <Compile Include="..\..\src\SitefinityCommunity.Mcp.SitefinityPlugin\McpIpAccess.cs" Link="Plugin\McpIpAccess.cs" />
     <Compile Include="..\..\src\SitefinityCommunity.Mcp.SitefinityPlugin\McpSecretRedactor.cs" Link="Plugin\McpSecretRedactor.cs" />
+    <Compile Include="..\..\src\SitefinityCommunity.Mcp.SitefinityPlugin\McpConfigOverrides.cs" Link="Plugin\McpConfigOverrides.cs" />
   </ItemGroup>
 
   <ItemGroup>
