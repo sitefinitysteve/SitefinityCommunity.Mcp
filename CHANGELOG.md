@@ -2,6 +2,21 @@
 
 All notable changes to **SitefinityCommunity.Mcp** are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.10.1] — 2026-12-03
+
+A config reader fix, plus page-migration guidance in the skills. **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). This release adds one plugin file (`McpConfigOverrides.cs`), so use `update-plugin` or `install-plugin.ps1` rather than copying files by hand; both register it in the `.csproj`.
+
+### Fixed
+
+- **`sitefinity_get_config_section` no longer hides overrides inside nested settings.** In the default overrides-only mode, a value changed under a nested element (for example `MobileApp.Enabled` in a custom section) was reported as a default and left out, so the tool could say a flag was off when Advanced Settings showed it "(Modified)". Overrides are now taken from Sitefinity's own record of which values were loaded from a config file or the database, at every level: top-level settings, nested elements and collection items. Untouched settings are still left out, and large sections such as `ContentViewConfig` stay small and fast.
+- **Config reader redaction now honours Sitefinity's own secret marker.** Values of properties Sitefinity flags as secret (`ConfigProperty.IsSecret`) are now always withheld. The flag is internal on Sitefinity 15.4, so the check was not taking effect before; other redaction rules were unaffected.
+
+### Improved skills
+
+- **`sitefinity-page-surgery`: permissions and personalization survive a migration.** A new section covers how widget permissions and personalized variants behave when pages are rewritten. New controls start with Everyone `View`. Publish copies permission rows add-or-overwrite and never removes one. Personalized variants have `page_id` NULL and are deleted along with their master. The section gives migration rules (never merge widgets with different audiences, assert the viewer set when re-creating, move personalized masters only in place), a checklist step, and verification SQL for live permissions and variants.
+- **`sitefinity-page-surgery`: deleting a layout orphans its children.** `OpenAccessPageProvider.Delete` removes only the layout control, so migration code has to delete the widgets in its column placeholders first, as the zone editor does.
+- **`OriginalControlId` is documented as a two-hop chain (temp → master → live)** in `sitefinity-database-structure`, its relationship map, `sitefinity-page-surgery` and `sitefinity-best-practices`. A temp-draft control points at the master draft's control, never at a live one. Code that matched temp controls to live rows directly never found a match. The revert walkthroughs now say which ids a snapshot carries.
+
 ## [3.10.0] — 2026-11-30
 
 A redaction, reliability and quality release, plus opt-in Skills over MCP. **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). No new plugin files. Older plugins keep working with the new server, which also applies its own redaction to their log output.

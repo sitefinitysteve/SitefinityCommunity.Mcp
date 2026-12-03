@@ -111,7 +111,9 @@ sf_object_data                every control/widget instance AND every nested com
   | id (PK)  object_type  place_holder  sibling_id  is_layout_control  caption_  voa_class  vrsn
   | owner column depends on the family (see matrix below): page_id | content_id | id3 | parent_prop_id
   | base_control_id     -> the TEMPLATE control this page-level row overrides (is_overrided_control = 1)
-  | original_control_id -> on a DRAFT control: the LIVE control it mirrors (publish keys on this)
+  | original_control_id -> MASTER draft control: the LIVE control it mirrors (publish keys on this)
+  |                        TEMP draft control: the MASTER draft control it was copied from (never a live id)
+  | personalization_master_id -> on a personalized VARIANT: its master control (variants have page_id NULL)
   | id2 -> sf_presentation_data.id (CurrentPresentation)   parent_id -> another sf_object_data row (nesting)
   v
 sf_control_properties         the property tree (ControlProperty)
@@ -127,7 +129,7 @@ Decompiled mappings (`PagesFluentMapping`, `ObjectDataFluentMapping`, `FormsFlue
 | CLR type | Owner column | Owner table | Notes |
 |---|---|---|---|
 | `PageControl` | `page_id` | `sf_page_data.content_id` | The LIVE composition. Only these render on the public site |
-| `PageDraftControl` | `page_id` | `sf_draft_pages.id` (PageDraft) | `original_control_id` -> the live `PageControl` it mirrors |
+| `PageDraftControl` | `page_id` | `sf_draft_pages.id` (PageDraft) | `original_control_id` -> on a master draft, the live `PageControl` it mirrors; on a temp draft, the master `PageDraftControl` |
 | `TemplateControl` | `page_id` | `sf_page_templates.id` | Template-owned widgets; pages merge them at render/edit time, never copy them |
 | `TemplateDraftControl` | `page_id` | `sf_draft_pages.id` (TemplateDraft) | |
 | `FormControl` | `content_id` | `sf_form_description.content_id` | Form fields are controls; `published` column |
@@ -228,7 +230,7 @@ WHERE m.status = 0;
 
 `sf_page_data` holds one row per page (per culture) at rest: `status = 2` if published, `status = 0` (with `visible = 0`) if never published or unpublished. `original_content_id` is NULL. There is no master/temp copy of `sf_page_data`. Editing happens through **PageDraft rows in `sf_draft_pages`**:
 
-- `is_temp_draft = 0` is the **master draft** (the equivalent of Master for pages); `is_temp_draft = 1` is the per-user **checkout copy** (`PageManager.EditPage` returns it). Each draft has its own `template_id`, its own `vrsion`, and **its own full copy of the controls** (`PageDraftControl` rows under `page_id = draft.id`, each mirroring a live control via `original_control_id`).
+- `is_temp_draft = 0` is the **master draft** (the equivalent of Master for pages); `is_temp_draft = 1` is the per-user **checkout copy** (`PageManager.EditPage` returns it). Each draft has its own `template_id`, its own `vrsion`, and **its own full copy of the controls** (`PageDraftControl` rows under `page_id = draft.id`). The `original_control_id` chain is **temp -> master -> live**: a master control's points at the live control it mirrors, and a temp control's points at the MASTER control it was checked out from (`ControlManager.CopyControls`, direction `OriginalToCopy`). Verified on a 15.4 database: 100% of temp-draft controls with a value resolve to a master-draft row and none to a live row. To get from a temp control to its live row, take two hops.
 - So a page's widgets exist up to three times: live (`PageControl` under `sf_page_data`), master draft, and temp draft - plus one more time inside every version snapshot (see Version history).
 - The MASTER draft's `sf_draft_pages.flags` bit 1 = `Synced` (`PageDraft.Masks.Synced`; `sf_page_data.flags` is a different field). Set by CheckIn (`PageManager.SetMasterSynced`, so every publish) and by the zone editor's "discard draft" action (`ZoneEditorService.DiscardPageDraft`, when temp and master versions match); CLEARED by every `LifecycleDecoratorPages.GetMaster` call (so every `EditPage` / editor open) and when `Edit` creates a fresh master; `CopyDuringCheckOut => !master.Synced`. A clear bit therefore means "checked out, never checked in" - it is NOT pending work. Pending work is what the Pages grid calls "newer than published": master `LanguageVersion` > live's (`LifecycleExtensions.HasDraftNewerThanPublished`). The edit lock is `sf_page_data.locked_by`; a temp draft on its own is not a lock.
 
@@ -255,7 +257,7 @@ Version history is NOT relational - it is compressed .NET-serialized snapshots (
 **What a revert does** (`PagesService.CopyVersionToDraft`, the code behind the History UI's "revert to this version"):
 
 1. `PageManager.EditPage(pageDataId, lockIt: true)` - a temp draft as usual.
-2. `VersionManager.GetSpecificVersion(draft, pageDataId, change.Version)` deserializes the blob **onto that draft**: every existing draft control is removed from the ORM context, `draft.Controls` is cleared, and NEW `PageDraftControl` objects are created from the snapshot (`ObjectData.Deserialize` starts with `Id = Guid.NewGuid()`). Their `OriginalControlId` values come from the snapshot, so on publish they still mirror the same live control ids they mirrored when the snapshot was taken. The draft's `TemplateId` is restored to the snapshot's value.
+2. `VersionManager.GetSpecificVersion(draft, pageDataId, change.Version)` deserializes the blob **onto that draft**: every existing draft control is removed from the ORM context, `draft.Controls` is cleared, and NEW `PageDraftControl` objects are created from the snapshot (`ObjectData.Deserialize` starts with `Id = Guid.NewGuid()`). Their `OriginalControlId` values come from the snapshot. Snapshots are normally taken from the temp draft, so those are MASTER control ids: CheckIn matches them to the master rows and Publish follows the master rows on to the same live ids, as long as those master rows still exist. The draft's `TemplateId` is restored to the snapshot's value.
 3. Per-control `Version` counters are re-stamped (max of current + 1, keyed by `OriginalControlId`) and `draft.Version++`, then `SaveChanges()`. **A revert only rewrites the draft. Nothing is published** - the editor then publishes (or discards) that draft like any other edit.
 
 Consequences for migration rollback:
