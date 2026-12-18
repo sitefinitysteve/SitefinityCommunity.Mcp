@@ -52,9 +52,9 @@ Newer Sitefinity releases may add columns; they very rarely rename or remove. Re
 | sf_object_data | parent_id | sf_object_data.id | conv | `ObjectData.ParentId` (nesting between controls) |
 | sf_object_data | sibling_id | sf_object_data.id | conv | `ControlData.SiblingId` - the PREVIOUS control in the placeholder; Empty = head |
 | sf_object_data | base_control_id | sf_object_data.id | conv | `ControlData.BaseControlId` - template control this page row overrides |
-| sf_object_data | original_control_id | sf_object_data.id | conv | `ControlData.OriginalControlId` - draft control -> live control it mirrors |
+| sf_object_data | original_control_id | sf_object_data.id | conv | `ControlData.OriginalControlId` - MASTER draft control -> the live control it mirrors; TEMP draft control -> the master draft control it was checked out from (temp -> master -> live) |
 | sf_object_data | id2 | sf_presentation_data.id | conv | `ControlData.CurrentPresentation` |
-| sf_object_data | personalization_master_id | sf_object_data.id | conv | `ControlData.PersonalizedControls` |
+| sf_object_data | personalization_master_id | sf_object_data.id | conv | `ControlData.PersonalizedControls` (internal, managed + dependent: deleting a master deletes its variants). A variant row has `page_id` NULL and `personalization_segment_id` -> `sf_prs_segment.id` (name column `nme`) |
 | sf_object_data | ownr | sf_users.id | conv | |
 | sf_object_data_sf_permissions | id / id2 | sf_object_data.id / sf_permissions.id | FK | `ControlData.Permissions` |
 | sf_control_properties | control_id | sf_object_data.id | conv | `ControlProperty.Control` - Level 1 only |

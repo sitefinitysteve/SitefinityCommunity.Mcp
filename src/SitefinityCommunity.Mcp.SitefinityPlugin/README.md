@@ -44,6 +44,7 @@ SitefinityWebApp/
 │           ├── McpContentService.cs
 │           ├── McpFormsService.cs
 │           ├── McpConfigService.cs
+│           ├── McpConfigOverrides.cs
 │           ├── McpSettingsSearchService.cs
 │           ├── McpWhereUsedService.cs
 │           ├── McpPermissionsService.cs

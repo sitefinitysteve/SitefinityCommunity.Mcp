@@ -44,14 +44,13 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         private static readonly PropertyInfo ConfigPropertyIsSecret =
             SafeGetProperty(typeof(ConfigProperty), "IsSecret");
 
-        private static readonly PropertyInfo ConfigElementSource =
-            SafeGetProperty(typeof(ConfigElement), "Source");
-
         private static PropertyInfo SafeGetProperty(Type type, string name)
         {
             try
             {
-                return type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+                // NonPublic too: on 15.4, ConfigProperty.IsSecret and SkipOnExport are internal, so a
+                // public-only lookup returned null and those checks silently never ran.
+                return type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
             }
             catch (Exception)
             {
@@ -175,7 +174,28 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                     Visited = new HashSet<object>(ReferenceEqualityComparer.Instance),
                 };
 
-                DumpElement(element, string.Empty, context, 0);
+                // Overrides-only mode reads Sitefinity's own per-value change tracking (see
+                // McpConfigOverrides). Only when this Sitefinity version doesn't expose it do we fall back
+                // to comparing each leaf against its declared default.
+                if (!request.IncludeDefaults && McpConfigOverrides.CanTrack(element))
+                {
+                    McpConfigOverrides.Walk(
+                        element,
+                        MaxDepth,
+                        (owner, propertyName, path) => EmitOverride(owner as ConfigElement, propertyName, path, context),
+                        () => context.DefaultsSkipped++);
+                }
+                else
+                {
+                    if (!request.IncludeDefaults)
+                    {
+                        response.Warnings.Add("This Sitefinity version does not expose per-value override " +
+                            "tracking, so overrides were found by comparing each value with its declared default. " +
+                            "An override set to the same value as the default is not shown.");
+                    }
+
+                    DumpElement(element, string.Empty, context, 0);
+                }
 
                 response.TotalCount = context.TotalCount;
                 response.DefaultsSkipped = context.DefaultsSkipped;
@@ -191,8 +211,9 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
                 if (!request.IncludeDefaults)
                 {
-                    response.Warnings.Add("Showing OVERRIDES ONLY — " + context.DefaultsSkipped + " leaves still " +
-                        "holding their compiled-in default were suppressed. Sitefinity materializes a fully " +
+                    response.Warnings.Add("Showing OVERRIDES ONLY (values persisted in a config file or the " +
+                        "database, the same ones Advanced Settings marks Modified) — " + context.DefaultsSkipped +
+                        " leaves still holding their compiled-in default were suppressed. Sitefinity materializes a fully " +
                         "defaults-merged object graph, so a section like ContentViewConfig expands to hundreds of " +
                         "thousands of leaves that nobody ever set. Pass IncludeDefaults=true to see them (use " +
                         "PathFilter as well, or the result will be capped).");
@@ -328,17 +349,9 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
                 return; // cycle guard
             }
 
-            // Whole-subtree prune. An element Sitefinity reports as sourced from Default holds nothing a
-            // human ever touched, so the entire branch below it is scaffolding. Only an explicit "Default"
-            // prunes — "NotSet" means this Sitefinity version does not populate Source reliably here, so
-            // keep walking and let the per-leaf default comparison decide. Never prune the section root
-            // itself (depth 0): an untouched section should still report its shape, not come back empty.
-            if (!ctx.IncludeDefaults && depth > 0 && IsDefaultSourced(element))
-            {
-                ctx.DefaultsSkipped++;
-                return;
-            }
-
+            // No whole-subtree prune on ConfigElement.Source here: a nested element's Source falls back to
+            // its parent's, and every ConfigSection constructs itself as Default, so that prune dropped real
+            // overrides on nested elements. Leaves decide individually.
             ConfigPropertyCollection props;
             try
             {
@@ -467,32 +480,53 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
         }
 
         /// <summary>
-        /// True when Sitefinity reports this element as coming from compiled-in defaults. The
-        /// <c>ConfigSource</c> enum is <c>NotSet | Default | FileSystem | Database | Import</c>; only an
-        /// explicit <c>Default</c> is safe to prune on, since <c>NotSet</c> means "unknown here".
+        /// Emits one leaf that <see cref="McpConfigOverrides"/> identified as overridden. The value is read
+        /// through the element's string indexer, as in the full dump, so lazy values resolve the same way
+        /// and every value still goes through <see cref="BuildEntry"/>.
         /// </summary>
-        private static bool IsDefaultSourced(ConfigElement element)
+        private static void EmitOverride(ConfigElement owner, string propertyName, string path, DumpContext ctx)
         {
-            if (ConfigElementSource == null)
+            if (owner == null)
             {
-                return false;
+                return;
             }
 
+            ConfigProperty cp;
+            object value;
             try
             {
-                var source = ConfigElementSource.GetValue(element, null);
-
-                if (source == null)
+                if (!owner.Properties.TryGetValue(propertyName, out cp) || cp == null)
                 {
-                    return false;
+                    return;
                 }
 
-                return string.Equals(source.ToString(), "Default", StringComparison.OrdinalIgnoreCase);
+                value = owner[propertyName];
             }
             catch (Exception)
             {
-                return false;
+                return;
             }
+
+            var ownerType = owner.GetType();
+            var isSecret = ReadBool(ConfigPropertyIsSecret, cp);
+
+            if (value is IEnumerable enumerable && !(value is string))
+            {
+                var index = 0;
+                foreach (var item in enumerable)
+                {
+                    if (item != null)
+                    {
+                        ctx.Emit(path + "[" + index + "]", propertyName, item, ownerType, isSecret);
+                    }
+
+                    index++;
+                }
+
+                return;
+            }
+
+            ctx.Emit(path, propertyName, value, ownerType, isSecret);
         }
 
         /// <summary>Reads a reflectively-resolved bool property, defaulting to false when unavailable.</summary>

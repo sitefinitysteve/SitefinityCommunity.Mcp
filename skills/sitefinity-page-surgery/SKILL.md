@@ -47,12 +47,16 @@ What each step really does (verified behavior of `PageManager` + `LifecycleDecor
   - Re-copies master -> temp whenever the master is NOT `Synced` and the page is not locked (`LockedBy == Guid.Empty`). `Synced` is bit 1 of the MASTER draft's `sf_draft_pages.flags` (`PageDraft.Masks.Synced`). It is SET only by `CheckIn` (so every publish) and by the zone editor's "discard draft" action (`ZoneEditorService.DiscardPageDraft`, when temp and master versions match; it also clears `LockedBy`) - both via `PageManager.SetMasterSynced`; it is CLEARED by every `LifecycleDecoratorPages.GetMaster(...)` call and when `Edit` creates a fresh master. `EditPage` calls `GetMaster` first, so **through `EditPage` the master is always re-copied over an existing unlocked temp** - a temp draft's own content is never the checkout's base. A clear `Synced` bit therefore only means "checked out, never checked in" (someone opened the editor and left); it is NOT a pending-changes signal.
   - If the page is `LockedBy` another user: throws `InvalidOperationException("page is locked by ...")` unless the current user has Unlock permission (then the foreign temp is discarded and recreated). **Catch this.**
   - `lockIt: true` sets `PageData.LockedBy = currentUserId`.
+  - **The control you get back is two hops from live.** The master -> temp copy runs `CopyControls` in direction `OriginalToCopy`, which stamps `temp.OriginalControlId = master control Id`. Only the MASTER draft's controls carry `OriginalControlId = live control Id`. So `tempControl.OriginalControlId` is never a live id: to find the live row a temp control mirrors, resolve temp -> master (`pageData.Drafts.First(d => !d.IsTempDraft).Controls`, match `Id == tempControl.OriginalControlId`) -> live (that master control's `OriginalControlId`). Verified on a 15.4 database: every temp-draft control with an `original_control_id` points at a master-draft row, none at a live row. Matching a temp control against live rows by `OriginalControlId` silently never matches.
 - **Pending work and locks, as the backend Pages grid decides them** (`DisplayPageStatusProperty`): the "newer than published" label = `LifecycleExtensions.HasDraftNewerThanPublished(pageData, culture)` (public, `Telerik.Sitefinity.Lifecycle`) = the MASTER draft's `LanguageVersion` > the live row's (invariant fallback). Temp drafts never count and `Synced` is never read. The "locked - unlock?" state is `PageData.LockedBy` (`sf_page_data.locked_by`), NOT the existence of a temp draft: a temp draft with an empty `LockedBy` is an abandoned checkout copy that the next `EditPage` overwrites from the master. Use these two, not draft timestamps or the `Synced` bit, to decide whether a page has work a migration could clobber.
 - **`DeletePageTempDrafts(pageData)`** (-> `LifecycleDecorator.DiscardTemp`) does NOT delete every temp draft: with `DeleteTempAfterPublish => false` it deletes only temp drafts whose `Version` differs from the live row's. It also clears `PageData.LockedBy` when the caller holds the lock or may unlock. It never touches the master draft, and it needs `SaveChanges`.
 - **`PublishPageDraft(draft.Id, makeVisible)`**: the `makeVisible` overloads are marked `[Obsolete("The makeVisible attribute is not used anymore...")]` and the value is IGNORED. The call is exactly: temp draft -> `CheckIn(draft, culture, deleteTemp: false)` -> `Publish(masterDraft)`.
   - **CheckIn** copies temp -> master (Controls, TemplateId, LastControlId, Version, presentation), sets `PageData.Status = Master` (yes - the live row's status flips to 0 mid-flow and Publish flips it back to 2; a crash between the two strands the page unpublished), marks the master draft `Synced`, and with `deleteTemp: false` leaves the temp row in place. `PageManager.DeleteTempAfterPublish => false` in source - **temp drafts persist by design** in the pages module.
   - **Publish** guards concurrency: `if (pageData.Version > masterDraft.Version) throw ...PageModifiedBySomeoneElse`. Then: `PageData.Version++`, `Status = Live`, `Visible = true` (ALWAYS - publishing a never-published page makes it live, no opt-out), `LockedBy = Guid.Empty`, `ContentState = Published`, `PublicationDate` set on FIRST publish only, then copies master draft content onto the live row.
   - **Control copy is a mirror-sync, not a wipe** (`ControlManager.CopyControls`, direction `CopyToOriginal`): for each draft control the live control whose `Id == draft.OriginalControlId` is updated IN PLACE (live control ids are stable across publishes); unmatched draft controls produce NEW live rows (and the draft control is back-stamped `OriginalControlId = newLiveId`); live rows referenced by no draft control are DELETED with their property subtree; `ParentId` links between controls are remapped through the same id map. `CopyDirection.Unspecified` (used by page copy/duplicate, not by publish) deletes every target control first and recreates them all.
+  - **The same `CopyToOriginal` sync runs twice per publish**: at CheckIn (temp -> master, matched on `temp.OriginalControlId == master.Id`) and at Publish (master -> live, matched on `master.OriginalControlId == live.Id`). Ids stay stable at each hop only while the control is updated in place.
+  - **Permissions ride along, add-or-overwrite only.** `CopyControl` calls `CopyPermissions(source, target, ..., overwrite: true)`: a source row with no matching (set, principal) row on the target is ADDED, a matching row gets the source's `Grant`/`Deny` bits, and a target row the source does not have is **left in place**. A brand-new live control therefore gets exactly the draft's rows, but deleting a permission row from a draft control does not remove it from the live control it updates. To narrow an existing widget's audience, change the bits (`Grant = 0`, or set `Deny`) rather than removing the row, and verify the live rows after publish (SQL below).
+  - **Personalized variants ride along too** (unless a caller passes `ignorePersonalization: true`): for every control where source or target `IsPersonalized`, the variants are synced by the same rules and re-pointed at the target master (`PersonalizationMasterId = trg.Id`). See "Permissions and personalization" below.
 
 ### Versioning (the bug class to avoid)
 
@@ -70,7 +74,8 @@ The only supported rollback for a page migration is Sitefinity's own version his
 **What a revert does** (`PagesService.CopyVersionToDraft`, the History UI's code path):
 
 1. `EditPage(pageDataId, lockIt: true)` - the usual temp draft.
-2. `VersionManager.GetSpecificVersion(draft, pageDataId, change.Version)` deserializes onto that draft: existing draft controls are removed from the ORM context, `Controls` is cleared, and NEW `PageDraftControl` objects are built from the snapshot (`ObjectData.Deserialize` starts with `Id = Guid.NewGuid()`). `OriginalControlId` comes from the snapshot, so on publish the mirror-sync still targets the same live control ids. `TemplateId` is set back to the snapshot's value.
+2. `VersionManager.GetSpecificVersion(draft, pageDataId, change.Version)` deserializes onto that draft: existing draft controls are removed from the ORM context, `Controls` is cleared, and NEW `PageDraftControl` objects are built from the snapshot (`ObjectData.Deserialize` starts with `Id = Guid.NewGuid()`). `OriginalControlId` comes from the snapshot. A snapshot taken from the temp draft (the usual case, including the pre-migration snapshot below) therefore holds MASTER control ids: CheckIn matches them to the master rows, and Publish carries the master rows' own `OriginalControlId` on to the same live ids. The chain holds only for master rows that still exist; a master control the migration deleted comes back as a new master row and then a new live row. `TemplateId` is set back to the snapshot's value.
+   - The stock revert also walks every control's `PersonalizedControls` after deserializing: it resets `SupportedPermissionSets`, runs `ConvertPermissionsWithExternalIdToPermissionsWithCurrentId` (the snapshot's permission rows carry the old object id) and re-stamps variant `Version`s. **A custom restore or rollback that rebuilds controls from a snapshot must repeat that walk for the variants**, not just for the top-level controls, or the restored variants keep permission rows keyed to the old control ids.
 3. Control `Version` counters are re-stamped and `draft.Version++`, then `SaveChanges()`. **Nothing is published.** The reverted composition sits in the draft until someone publishes it (`PublishPageDraft` + `CreateVersion(isPublished: true)` again).
 
 Migration rules that follow:
@@ -108,6 +113,8 @@ ctrl.SiblingId = newSiblingId;
 
 Delete = splice out: every control whose `SiblingId == deleted.Id` gets `SiblingId = deleted.SiblingId`.
 
+**Deleting a LAYOUT does not delete what is inside it.** `OpenAccessPageProvider.Delete(ObjectData)` is a bare ORM remove of that one control (plus, for a personalized variant, unhooking it from its master). The widgets in its `{ID}_ColNN` placeholders stay behind as orphans that point at placeholders nothing renders. The zone editor's `DeleteControl` handles this with `DeleteChildControlsRecursive` before removing the layout; migration code must do the same: collect every control whose `PlaceHolder` starts with one of the layout's column placeholders, recurse into nested layouts, delete them all, and then delete the layout. Deleting a personalized MASTER also cascades to its variants (the `PersonalizedControls` association is mapped `IsManaged().IsDependent()`), and the zone editor's delete resolves a variant to its master first. Delete a variant on purpose only when you mean to drop that one segment's version.
+
 Reading order back out (e.g. for preflight reports): group controls by `PlaceHolder`, build a `SiblingId -> control` map, walk the chain from `Guid.Empty`, cycle-guard with a visited set, and append unreachable orphans at the end defensively - real data contains broken chains.
 
 ### Add a widget (the exact recipe Sitefinity's own editor uses)
@@ -125,7 +132,7 @@ ctrl.SupportedPermissionSets = ControlData.ControlPermissionSets;   // LayoutPer
 ctrl.Editable = false;
 ctrl.IsOverridedControl = false;
 ctrl.BaseControlId = Guid.Empty;
-ctrl.SetDefaultPermissions(pageManager);    // without this the control has no permission rows
+ctrl.SetDefaultPermissions(pageManager);    // without this the control has no permission rows; grants Everyone View - see below
 ctrl.Caption = "My Widget";
 pageManager.SetControlId(draft, ctrl);      // generates the "Cnnn" ID property
 
@@ -180,6 +187,28 @@ How persistence really works (the internal `PropertyPersister` pipeline) - this 
 - Scalars serialize via `TypeConverter.ConvertToInvariantString` (invariant culture strings: "True", "42").
 - `[PropertyPersistence(PersistAsJson = true)]` lists serialize as ONE row of JSON (`JsonConvert.SerializeObject`); without it, each list item becomes an `sf_object_data` row (`parent_prop_id`, `collection_index`) with its own property rows - **and a list item whose properties all equal that item type's defaults produces ZERO rows and silently vanishes on save** (verified in `ListPropertyPersister`). Mark complex `IList<>` widget properties `PersistAsJson = true`.
 
+## Permissions and personalization: carry them through every rewrite
+
+Per-widget permissions and personalization are part of the page. A migration that consolidates, replaces or re-creates widgets can widen who sees content or drop a segment's version without any error. The platform facts (decompiled 15.4):
+
+**Widget permissions** live in `sf_permissions` with `object_id = the control's id`, set `Controls` (widgets) or `LayoutElement` (layouts). A widget is restricted when no `View` grant reaches Everyone and the grants go to specific roles or users.
+- `SetControlDefaultPermissions` (behind `ctrl.SetDefaultPermissions`) grants **Everyone `ViewControl`** (`ViewLayout` for a layout), plus edit actions for BackendUsers and change-permissions for Owner. Every control you create starts public.
+- `CopyPermissions` adds or overwrites rows and never removes any (see the publish pipeline). Copying a restricted source onto a freshly created control therefore yields the source's rows PLUS the default Everyone grant, a public widget.
+
+Rules for migration code:
+1. **Never fold a restricted widget into a public one, or two widgets with different audiences into one.** Compare the viewer set (principals with an effective View grant) of every source before merging. A widget restricted to faculty must become its own widget with the same rows, not one more item inside a public widget.
+2. **To recreate a restricted widget**, create the control, clear the default rows it was given (or skip `SetDefaultPermissions` and add rows yourself), copy the source's rows, then **assert the target's viewer set equals the source's** before saving. Fail the page on a mismatch.
+3. **Moving a widget in place** (new `PlaceHolder`/`SiblingId`, same row) keeps its permission rows. Prefer it.
+4. **A restricted LAYOUT hides everything inside it.** Moving its children out to a public container widens them; treat restricted layouts as blockers unless the children are re-restricted.
+5. **Replacing a widget with a template-supplied one** (e.g. the template's own navigation) swaps in the template control's permissions. If the page's widget was restricted, the template version is not a like-for-like substitute.
+
+**Personalization** (`sf_object_data` columns `is_personalized`, `personalization_master_id`, `personalization_segment_id`):
+- A personalized widget is a MASTER control (`IsPersonalized = true`, rendered for visitors in no segment) plus one VARIANT control per segment. Variants have **`page_id` NULL** and hang off the master through `personalization_master_id`; they are not in `draft.Controls`. Rendering resolves a variant by master id + the visitor's segment id only (`PersonalizationWebService.GetControl`).
+- `ControlData.PersonalizedControls` is **internal**. `IsPersonalized`, `PersonalizationMasterId` and `PersonalizationSegmentId` are public. From outside the assembly, reach variants by query (`pageManager.GetControls<ControlData>().Where(c => c.PersonalizationMasterId == master.Id)`), or rely on the platform paths that walk them: the public `CopyControls`/`CopyControl` overloads, version snapshots, and the stock revert.
+- Deleting a master deletes its variants (dependent association). `CopyDirection.Unspecified` deletes every target control first, variants included.
+- Safe migration verbs for a personalized master: **move it in place** (placeholder and sibling only; its id, and so the variants' link, survives) and leave it otherwise untouched. Do not rewrite it, merge it, replace it, or delete-and-recreate it unless your code also recreates every variant under the new master id with its segment and permissions.
+- Census personalized widgets from the variants: `SELECT m.id AS master_id, m.page_id, v.id AS variant_id, v.personalization_segment_id FROM sf_object_data v JOIN sf_object_data m ON m.id = v.personalization_master_id`. A census that filters on `page_id` never sees a variant.
+
 ## Migration-service checklist
 
 1. **Gate hard** (specific admin users only), trace every step with a per-run log, return structured success/failure.
@@ -191,6 +220,7 @@ How persistence really works (the internal `PropertyPersister` pipeline) - this 
 7. **Concurrent editor sessions are the revert vector.** Because `EditPage` reuses and updates THE temp draft, a migration done through it leaves temp == master == live (no stale rows for itself). The danger is a human who already had the page open in the zone editor BEFORE the migration: their browser holds the old layout client-side, and saving afterward writes it back over the migrated state (the Version guard does not catch this - checkout fast-forwards the temp's version). Migrate when nobody is editing, or call `pageManager.DeletePageTempDrafts(pageData)` after migrating to force editors to reload fresh (deliberately - it discards unsaved work; note it only removes temp drafts whose version differs from live, and the checkout itself already deleted other users' temp drafts).
 8. **Expect the status round-trip**: between CheckIn and Publish the live row briefly has `status = 0`. If a migration run dies mid-publish, the page is unpublished - re-running the publish fixes it; build the service idempotent.
 9. **Invalidate your own caches and re-verify with a hard browser refresh** - DB truth and rendered truth diverge until caches clear.
+10. **Census permissions and personalization before the first page**, and gate each page on them: restricted widgets and layouts, personalized masters. Every merge, replace or re-create must prove the target's viewer set equals the source's; personalized masters only move in place. After publish, re-read the live rows' permissions (SQL below), because publish never removes a permission row.
 
 ## Raw SQL from migration C# code: resolve the connection string via the API
 
@@ -230,6 +260,24 @@ FROM sf_draft_pages dp WHERE dp.page_id = '<pageDataId>';
 -- A version snapshot exists for this publish (vrsion is major*10000+minor; latest = MAX)
 SELECT TOP 3 vrsion, change_type, is_published_version, LEFT(commnt, 80) AS commnt, last_modified
 FROM sf_version_chnges WHERE item_id = '<pageDataId>' ORDER BY vrsion DESC;
+
+-- Who may view each LIVE widget/layout (an Everyone row with the View bit = public)
+-- Everyone role id: SecurityManager.EveryoneRole.Id (look it up in sf_roles on your site)
+SELECT od.id, od.place_holder, od.caption_, p.set_name, p.principal_id, p.grnt, p.deny
+FROM sf_page_node pn
+JOIN sf_page_data pd ON pd.content_id = pn.content_id
+JOIN sf_object_data od ON od.page_id = pd.content_id
+JOIN sf_permissions p ON p.object_id = od.id AND p.set_name IN ('Controls', 'LayoutElement')
+WHERE pn.id = '<pageNodeId>'
+ORDER BY od.place_holder, od.id, p.principal_id;
+
+-- Personalized widgets on the page and their variants (variants have page_id NULL)
+SELECT m.id AS master_id, m.place_holder, v.id AS variant_id, v.personalization_segment_id
+FROM sf_page_node pn
+JOIN sf_page_data pd ON pd.content_id = pn.content_id
+JOIN sf_object_data m ON m.page_id = pd.content_id AND m.is_personalized = 1
+LEFT JOIN sf_object_data v ON v.personalization_master_id = m.id
+WHERE pn.id = '<pageNodeId>';
 ```
 
 ## When SQL writes ARE the right call (human-applied only)
