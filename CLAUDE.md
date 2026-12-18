@@ -582,7 +582,7 @@ All endpoints require `X-MCP-API-Key` header. Protected by `[McpApiKey]` attribu
 - **Nullable enabled** — Project has `<Nullable>enable</Nullable>`
 - **AGENTS.md is generated from the Claude instructions file** — edit the Claude instructions file only, then regenerate AGENTS.md with the `sed` line in `.github/workflows/ci.yml` (CI fails when they drift)
 - **No manual JSON serialization** — Use `System.Text.Json` with source generators where applicable
-- **Target framework** — .NET 10 (`net10.0`)
+- **Target framework** — .NET 11 (`net11.0`)
 - **MCP SDK** — `ModelContextProtocol` v2.4.0 (stable)
 - **XML doc comments must be warning-free** — Plugin `.cs` files are compiled *inside* customer Sitefinity solutions, which usually have `GenerateDocumentationFile` on. Anything sloppy in a `///` comment becomes a CS1570/CS1574 warning in **their** build, not ours (this repo's projects don't emit doc XML, so the warnings are invisible here). Rules:
   - **Escape `&` as `&amp;`** in doc text — query-string examples like `?A=1&B=2` are the usual culprit (CS1570 "reference to undefined entity"). Same for literal `<` / `>` (`&lt;` / `&gt;`).
