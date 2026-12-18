@@ -7,7 +7,7 @@
        git tag vX.Y.Z
        git push origin master vX.Y.Z
 
-   CI builds the self-contained binaries (win-x64, linux-x64, osx-x64, osx-arm64) and creates the
+   CI builds the self-contained binaries (win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64) and creates the
    GitHub release with the CHANGELOG notes and tarballs attached.
 
 4. Once the release is up, publish the npm shim manually (browser 2FA, no stored tokens):

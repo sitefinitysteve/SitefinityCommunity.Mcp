@@ -65,6 +65,25 @@ Or by hand in `.mcp.json`:
 }
 ```
 
+**No global install? Run it through `npx`** — nothing to install or update by hand, and no clone of this repo. npx fetches the package on first launch and caches it; `@latest` makes it pick up new releases when the client restarts:
+
+```json
+{
+    "mcpServers": {
+        "sitefinity-comm-mcp": {
+            "type": "stdio",
+            "command": "npx.cmd",
+            "args": ["-y", "sitefinity-comm-mcp@latest"],
+            "env": {
+                "SITEFINITY_MCP_CONFIG": "C:\\Path\\To\\sitefinity-mcp.json"
+            }
+        }
+    }
+}
+```
+
+On macOS/Linux use `"command": "npx"` (Windows needs `npx.cmd`, since MCP clients launch the command directly, not through a shell). Pin a version (`sitefinity-comm-mcp@3.11.0`) instead of `@latest` if you want the server to change only when you say so; either way `sitefinity_check_status` tells you when the site's plugin is behind the server.
+
 ## What you get
 
 32 tools, including:

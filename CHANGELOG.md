@@ -2,9 +2,14 @@
 
 All notable changes to **SitefinityCommunity.Mcp** are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
-## [3.10.1] — 2026-12-03
+## [3.11.0] — 2026-12-17
 
-A config reader fix, plus page-migration guidance in the skills. **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). This release adds one plugin file (`McpConfigOverrides.cs`), so use `update-plugin` or `install-plugin.ps1` rather than copying files by hand; both register it in the `.csproj`.
+Moves to .NET 11, adds a config reader fix, and adds page-migration guidance to the skills. (3.10.1 was prepared but never published; its changes ship here.) **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). This release adds one plugin file (`McpConfigOverrides.cs`), so use `update-plugin` or `install-plugin.ps1` rather than copying files by hand; both register it in the `.csproj`.
+
+### Changed
+
+- **Built on .NET 11.** The server now targets `net11.0`. The npm package and the GitHub release binaries are self-contained, so nothing changes for you: no .NET install is needed. Only building from source needs the .NET 11 SDK.
+- **Run it with `npx`, no install or clone.** The README now shows an `.mcp.json` entry that launches `npx -y sitefinity-comm-mcp@latest`, so the server stays current without `npm update`.
 
 ### Fixed
 

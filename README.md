@@ -53,7 +53,7 @@ There are two components to set up: the **MCP server** (runs on your dev machine
 npm install -g sitefinity-comm-mcp
 ```
 
-That's it — no .NET required. The package downloads a self-contained binary for your platform (Windows x64, Linux x64, macOS x64/arm64) and puts `sitefinity-comm-mcp` on your PATH. Upgrade with `npm update -g sitefinity-comm-mcp`.
+That's it — no .NET and no clone of this repo required. The package downloads a self-contained binary for your platform (Windows x64/arm64, Linux x64/arm64, macOS x64/arm64) and puts `sitefinity-comm-mcp` on your PATH. Upgrade with `npm update -g sitefinity-comm-mcp`.
 
 Prefer the .NET ecosystem? `dotnet tool install -g SitefinityCommunity.Mcp` installs the same command via NuGet. Contributors can still clone and `dotnet build`.
 
@@ -159,6 +159,25 @@ Add to your project's `.mcp.json`:
     }
 }
 ```
+
+**No global install? Run it through `npx`** — nothing to install or update by hand, and no clone of this repo. npx fetches the package on first launch and caches it; `@latest` makes it pick up new releases when the client restarts:
+
+```json
+{
+    "mcpServers": {
+        "sitefinity-comm-mcp": {
+            "type": "stdio",
+            "command": "npx.cmd",
+            "args": ["-y", "sitefinity-comm-mcp@latest"],
+            "env": {
+                "SITEFINITY_MCP_CONFIG": "C:\\Path\\To\\sitefinity-mcp.json"
+            }
+        }
+    }
+}
+```
+
+On macOS/Linux use `"command": "npx"` (Windows needs `npx.cmd`, since MCP clients launch the command directly, not through a shell). Pin a version (`sitefinity-comm-mcp@3.11.0`) instead of `@latest` if you want the server to change only when you say so; either way `sitefinity_check_status` tells you when the site's plugin is behind the server.
 
 #### VS Code
 
