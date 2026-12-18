@@ -10,6 +10,7 @@ Moves to .NET 11, adds a config reader fix, and adds page-migration guidance to 
 
 - **Built on .NET 11.** The server now targets `net11.0`. The npm package and the GitHub release binaries are self-contained, so nothing changes for you: no .NET install is needed. Only building from source needs the .NET 11 SDK.
 - **Run it with `npx`, no install or clone.** The README now shows an `.mcp.json` entry that launches `npx -y sitefinity-comm-mcp@latest`, so the server stays current without `npm update`.
+- **The npm launcher fetches the binary on first run if the install step was skipped.** npm can skip install scripts (`--ignore-scripts`, or newer npm's install-script approval), which used to leave the command failing with "binary not found".
 
 ### Fixed
 

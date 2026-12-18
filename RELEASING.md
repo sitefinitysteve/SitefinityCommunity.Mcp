@@ -1,7 +1,7 @@
 # Releasing
 
 1. Update `CHANGELOG.md` with a `## [X.Y.Z] — date` section (the workflow extracts it; missing section fails the release).
-2. Bump `<Version>` in `src/SitefinityCommunity.Mcp/SitefinityCommunity.Mcp.csproj` and `"version"` in `npm/package.json` to the same X.Y.Z.
+2. Bump `<Version>` in `src/SitefinityCommunity.Mcp/SitefinityCommunity.Mcp.csproj`, `"version"` in `npm/package.json`, and `Version` in `src/SitefinityCommunity.Mcp.SitefinityPlugin/McpServicePlugin.cs` to the same X.Y.Z (CI fails on a mismatch, and the plugin constant is what the version handshake reports).
 3. Commit, then tag and push:
 
        git tag vX.Y.Z

@@ -5,10 +5,21 @@
 
 const path = require("path");
 const fs = require("fs");
-const { spawn } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 
 const exe = path.join(__dirname, "dist",
     process.platform === "win32" ? "SitefinityCommunity.Mcp.exe" : "SitefinityCommunity.Mcp");
+
+// npm can skip install scripts (--ignore-scripts, or newer npm's allowScripts policy), which
+// leaves no binary. Fetch it now instead. install.js reports progress on stdout, which here is
+// the MCP transport, so send its stdout to stderr.
+if (!fs.existsSync(exe)) {
+    try {
+        execFileSync(process.execPath, [path.join(__dirname, "install.js")], { stdio: ["ignore", 2, 2] });
+    } catch (e) {
+        // install.js has already explained the failure on stderr.
+    }
+}
 
 if (!fs.existsSync(exe)) {
     console.error("sitefinity-comm-mcp: binary not found — the install step may have failed.");
