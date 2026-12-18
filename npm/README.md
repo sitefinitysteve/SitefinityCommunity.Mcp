@@ -82,16 +82,17 @@ Or by hand in `.mcp.json`:
 }
 ```
 
-On macOS/Linux use `"command": "npx"` (Windows needs `npx.cmd`, since MCP clients launch the command directly, not through a shell). Pin a version (`sitefinity-comm-mcp@3.11.0`) instead of `@latest` if you want the server to change only when you say so; either way `sitefinity_check_status` tells you when the site's plugin is behind the server.
+On macOS/Linux use `"command": "npx"` (Windows needs `npx.cmd`, since MCP clients launch the command directly, not through a shell). Pin a version (`sitefinity-comm-mcp@3.12.0`) instead of `@latest` if you want the server to change only when you say so; either way `sitefinity_check_status` tells you when the site's plugin is behind the server.
 
 ## What you get
 
-32 tools, including:
+33 tools, including:
 
 | Area | Tools |
 |---|---|
 | **Logs** | Read and regex-search error/trace logs (and the MCP request audit log) — bounded and streamed, safe on large production log sets |
 | **Incidents** | One call correlates Sitefinity logs, the IIS access log, the Windows event logs and HTTPERR around a moment, searches them, or finds likely crash moments on its own |
+| **Assemblies** | Check deployed bin DLLs and their versions against Web.config binding redirects |
 | **Background work** | Scheduler status (running and failed tasks) and search index health: freshness, document counts, last reindex |
 | **Configuration** | Dump any config section (overrides-only by default), full-text search across all Advanced Settings |
 | **Pages & widgets** | Page details, widget trees in render order, per-widget properties |

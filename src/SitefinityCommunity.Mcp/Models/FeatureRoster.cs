@@ -59,6 +59,7 @@ public sealed class FeatureRoster
 
     /// <summary>Scheduled-task status and search index diagnostics.</summary>
     public bool Tasks { get; set; } = true;
+    public bool Assemblies { get; set; } = true;
 
     /// <summary>Cache clear / application recycle. Mirrors the plugin's Allow Write Operations flag.</summary>
     public bool Maintenance { get; set; } = true;

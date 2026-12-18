@@ -2,6 +2,19 @@
 
 All notable changes to **SitefinityCommunity.Mcp** are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.12.0] — 2026-12-18
+
+Adds `sitefinity_list_assemblies` to inspect deployed `bin` DLLs and `Web.config` binding redirects directly from the running site. **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). This release adds three plugin files (`McpAssembliesService.cs`, `McpAssemblyInventory.cs`, `McpAssemblyReader.cs`), so use `update-plugin` or `install-plugin.ps1` rather than copying files by hand; both register them in the `.csproj`.
+
+### Added
+
+- **`sitefinity_list_assemblies` (backed by `GET /mcp/assemblies`).** Read-only tool that lets an assistant verify a suspected missing or mismatched DLL instead of guessing from "Could not load file or assembly" errors.
+  - **Bin DLL inventory:** reads top-level DLLs in the site's `bin` folder without loading code into the AppDomain, returning `FileName`, assembly `Name`, `AssemblyVersion`, `FileVersion`, `PublicKeyToken`, `Culture` and `Status` (`Managed`, `NativeOrInvalid`, or `Unreadable`).
+  - **Binding-redirect comparison:** reads `<runtime><assemblyBinding>` `<dependentAssembly>` entries from `Web.config` (`Name`, `PublicKeyToken`, `Culture`, `AppliesTo`, `OldVersion`, `NewVersion`) and compares each redirect against the full `bin` folder, reporting `BinStatus` (`Match`, `VersionMismatch`, `IdentityMismatch` when public key token or culture differs, `Present` when no `newVersion` is set, `NotInBin`, or `Unknown`).
+  - **Version and GAC accuracy:** redirects compare `NewVersion` to `AssemblyVersion`, not `FileVersion`, and both versions are returned. A redirect target absent from `bin` is reported as `NotInBin` without claiming the app cannot load it, since it may still resolve from the GAC or another probing path. Unreadable folders and external or encrypted `<runtime>` configuration are reported in `Warnings`.
+  - **Filtering and paging:** accepts an optional case-insensitive `name` substring filter (with an optional `.dll` suffix, for example `Newtonsoft.Json.dll`) and `skip`/`take` paging (default 50 per list, max 100) with `NextSkip`. Verified live on a Sitefinity 15.4 site (355 DLLs and 176 binding redirects inventoried, catching five redirects whose public key token did not match the deployed DLL).
+- **New admin toggle: Assemblies** (Sitefinity Admin > Advanced > McpSettings > **Assemblies** > `Enabled`, default on). Switching it off makes `GET /mcp/assemblies` return HTTP 403 and causes the MCP server to refuse `sitefinity_list_assemblies` up front via the `/mcp/ping` feature roster.
+
 ## [3.11.0] — 2026-12-17
 
 Moves to .NET 11, adds a config reader fix, and adds page-migration guidance to the skills. (3.10.1 was prepared but never published; its changes ship here.) **Update both sides**: the MCP server, then the plugin with `sitefinity-comm-mcp update-plugin --target "<Sitefinity web project>"` (rebuild and recycle). This release adds one plugin file (`McpConfigOverrides.cs`), so use `update-plugin` or `install-plugin.ps1` rather than copying files by hand; both register it in the `.csproj`.

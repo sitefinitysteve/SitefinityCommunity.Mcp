@@ -58,6 +58,7 @@ public static class CapabilityGate
 
         // Scheduled tasks + search index diagnostics
         ["sitefinity_get_scheduled_task_status"] = "Tasks",
+        ["sitefinity_list_assemblies"] = "Assemblies",
         ["sitefinity_list_search_indexes"] = "Tasks",
 
         // Maintenance (write) — mirrors the plugin's Allow Write Operations flag
@@ -79,6 +80,7 @@ public static class CapabilityGate
         ["Permissions"] = "Permissions",
         ["Incident"] = "Incident",
         ["Tasks"] = "Scheduled Tasks",
+        ["Assemblies"] = "Assemblies",
         ["Maintenance"] = "Allow Write Operations",
 
         // Sub-capabilities: not roster entries and never pre-blocked (they gate one endpoint, or one
@@ -116,6 +118,7 @@ public static class CapabilityGate
             "Permissions" => roster.Permissions,
             "Incident" => roster.Incident.Enabled,
             "Tasks" => roster.Tasks,
+            "Assemblies" => roster.Assemblies,
             "Maintenance" => roster.Maintenance,
             _ => true
         };

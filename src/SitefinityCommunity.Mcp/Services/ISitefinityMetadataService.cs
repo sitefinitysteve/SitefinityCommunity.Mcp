@@ -44,6 +44,8 @@ public interface ISitefinityMetadataService
     /// <paramref name="center"/> reconstructs one window; omitting it returns candidate incident
     /// moments (or, with a <paramref name="query"/>, a search across the lookback period).
     /// </summary>
+    Task<AssemblyInventory> ListAssembliesAsync(string? name, int skip, int take, string? environment, CancellationToken ct);
+
     /// <summary>
     /// What the Sitefinity scheduler is running right now, and which task rows are marked failed.
     /// Bounded, status-filtered queries — the scheduled-task store is never enumerated.

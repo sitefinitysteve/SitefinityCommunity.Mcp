@@ -11,6 +11,14 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 {
     // ── Request DTOs ──────────────────────────────────────────────────
 
+    [Route("/mcp/assemblies", "GET")]
+    public class ListAssemblies : IReturn<AssemblyInventory>
+    {
+        public string Name { get; set; }
+        public int Skip { get; set; }
+        public int Take { get; set; }
+    }
+
     [Route("/mcp/logs", "GET")]
     public class ListLogFiles : IReturn<List<McpLogFileInfo>>
     {
@@ -108,6 +116,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
 
         /// <summary>Scheduled-task status and search index diagnostics.</summary>
         public bool Tasks { get; set; }
+        public bool Assemblies { get; set; }
 
         /// <summary>Cache clear / application recycle. Mirrors <c>McpConfig.AllowWriteOperations</c>.</summary>
         public bool Maintenance { get; set; }
@@ -128,6 +137,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             this.WhereUsed = true;
             this.Permissions = true;
             this.Tasks = true;
+            this.Assemblies = true;
             this.Maintenance = false;
             this.Incident = new McpIncidentFeatures();
         }

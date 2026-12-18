@@ -289,6 +289,17 @@ public sealed class DiagnosticsToolsUnitTests
     // ── Transport-level behaviour ────────────────────────────────
 
     [Fact]
+    public async Task AssemblyInventoryUsesPluginAndHonorsCapability()
+    {
+        var (service, handler) = CreateService("""{"TotalDlls":1,"Dlls":[{"FileName":"A.dll"}]}""");
+        var result = await new DiagnosticsTools(service).ListAssemblies("A&B", 2, 5);
+        Assert.Equal("A.dll", Assert.Single(result.Dlls).FileName);
+        Assert.Contains("/RestApi/mcp/assemblies?format=json&skip=2&take=5&name=A%26B", handler.LastRequest!.RequestUri!.AbsoluteUri);
+        Assert.NotNull(CapabilityGate.CheckTool("sitefinity_list_assemblies", new FeatureRoster { Assemblies = false }));
+        Assert.Null(CapabilityGate.CheckTool("sitefinity_list_assemblies", new FeatureRoster()));
+    }
+
+    [Fact]
     public async Task GetScheduledTaskStatusAsync_CallsTheScheduledTasksRoute()
     {
         var json = JsonSerializer.Serialize(new ScheduledTaskStatusResponse { ServerTimeZoneId = "UTC" });

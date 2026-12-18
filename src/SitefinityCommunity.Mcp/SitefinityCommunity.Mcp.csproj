@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>SitefinityCommunity.Mcp</RootNamespace>
     <AssemblyName>SitefinityCommunity.Mcp</AssemblyName>
-    <Version>3.11.0</Version>
+    <Version>3.12.0</Version>
 
     <!-- dotnet tool packaging: `dotnet tool install -g SitefinityCommunity.Mcp` puts
          `sitefinity-comm-mcp` on PATH — no clone, no build. -->
@@ -39,6 +39,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\SitefinityCommunity.Mcp.SitefinityPlugin\McpAssemblyInventory.cs" Link="Models\AssemblyInventory.cs" />
     <!-- The Sitefinity plugin sources ride inside the exe so `sitefinity-comm-mcp install-plugin`
          can write them into any Sitefinity project without a repo checkout. -->
     <EmbeddedResource Include="..\SitefinityCommunity.Mcp.SitefinityPlugin\*.cs" LinkBase="PluginSource" />

@@ -22,6 +22,32 @@ public sealed class DiagnosticsTools
         this._metadataService = metadataService;
     }
 
+    [McpServerTool(Name = "sitefinity_list_assemblies", Title = "Check Bin DLLs and Binding Redirects", ReadOnly = true, UseStructuredContent = true)]
+    [Description("Check missing DLL or assembly load errors against deployed top-level bin files and Web.config runtime assembly bindings. " +
+        "Compare redirect NewVersion to AssemblyVersion, not FileVersion. BinStatus checks the entire bin, even across pages. " +
+        "NotInBin does not rule out the GAC or other probing paths. Check Warnings before concluding absence.")]
+    public async Task<AssemblyInventory> ListAssemblies(
+        [Description("Case-insensitive substring of filename or assembly name, e.g. Newtonsoft.Json. Optional .dll suffix.")] string? name = null,
+        [Description("Offset in both lists. Pass NextSkip until absent.")] int skip = 0,
+        [Description("Rows per list, 1 to 100.")] int take = 50,
+        [Description("Target environment name (uses default if omitted)")] string? environment = null,
+        CancellationToken ct = default)
+    {
+        if (skip < 0 || take is < 1 or > 100)
+        {
+            throw new McpException("Use a non-negative skip and take between 1 and 100.");
+        }
+
+        try
+        {
+            return await this._metadataService.ListAssembliesAsync(name, skip, take, environment, ct);
+        }
+        catch (Exception ex) when (!ToolErrors.IsHandledByFilter(ex))
+        {
+            throw new McpException($"Assembly inventory failed: {ex.Message}");
+        }
+    }
+
     [McpServerTool(Name = "sitefinity_get_scheduled_task_status", Title = "Get Scheduled Task Status", ReadOnly = true, UseStructuredContent = true)]
     [Description("THE tool for \"is a scheduled task running right now?\", \"is a task hung?\", \"why is the CPU " +
                  "pinned?\", and \"which scheduled tasks have FAILED?\". Returns exactly two sections:\n\n" +

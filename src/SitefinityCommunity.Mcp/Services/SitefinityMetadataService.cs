@@ -32,6 +32,22 @@ public sealed class SitefinityMetadataService : ISitefinityMetadataService
         this._apiKeyValidation = apiKeyValidation;
     }
 
+    public async Task<AssemblyInventory> ListAssembliesAsync(string? name, int skip, int take, string? environment, CancellationToken ct)
+    {
+        const string route = "/RestApi/mcp/assemblies";
+        var client = this.CreateClient(environment);
+        var url = $"{route}?format=json&skip={skip}&take={take}&name={Uri.EscapeDataString(name ?? string.Empty)}";
+        using var response = await client.GetAsync(url, ct);
+
+        await this.ThrowIfEndpointMissingAsync(response, route, environment, ct);
+        await response.EnsureCapabilityEnabledAsync(ct);
+        response.EnsureSuccessStatusCode();
+        response.EnsureNotBootstrapping();
+
+        return await response.Content.ReadFromJsonAsync<AssemblyInventory>(SitefinityJsonOptions.Default, ct)
+            ?? throw new HttpRequestException("No assembly inventory returned by the plugin.");
+    }
+
     public async Task<ScheduledTaskStatusResponse> GetScheduledTaskStatusAsync(
         string? environment = null, CancellationToken ct = default)
     {

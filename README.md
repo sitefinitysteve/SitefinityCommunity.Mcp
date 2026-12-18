@@ -177,7 +177,7 @@ Add to your project's `.mcp.json`:
 }
 ```
 
-On macOS/Linux use `"command": "npx"` (Windows needs `npx.cmd`, since MCP clients launch the command directly, not through a shell). Pin a version (`sitefinity-comm-mcp@3.11.0`) instead of `@latest` if you want the server to change only when you say so; either way `sitefinity_check_status` tells you when the site's plugin is behind the server.
+On macOS/Linux use `"command": "npx"` (Windows needs `npx.cmd`, since MCP clients launch the command directly, not through a shell). Pin a version (`sitefinity-comm-mcp@3.12.0`) instead of `@latest` if you want the server to change only when you say so; either way `sitefinity_check_status` tells you when the site's plugin is behind the server.
 
 #### VS Code
 
@@ -323,6 +323,7 @@ Start with **`sitefinity-best-practices`** — it's the read-this-first entry po
 | `sitefinity_clear_cache` | **Write.** Clear Sitefinity caches (`output`, `whole`, or single `page`) to see widget/template changes fast. Gated by `allowWriteOperations` + admin switch; never permitted for prod-like environments |
 | `sitefinity_recycle_app` | **Write.** Recycle the Sitefinity application so code/config/binding changes take effect. Gated by `allowWriteOperations` + admin switch; never permitted for prod-like environments |
 | `sitefinity_investigate_incident` | **The outage tool.** Correlates Sitefinity logs + IIS W3C access logs + Windows Application/System event logs + http.sys HTTPERR across one time window, with every timestamp in both UTC and server-local. Three modes: **discovery** (no args — find candidate crash moments over the last N hours), **window** (`time` — full reconstruction of that moment), **search** (`query` — sweep every source for a substring, e.g. one user's request trail) |
+| `sitefinity_list_assemblies` | Check a load error with `{"name":"Newtonsoft.Json.dll"}` or omit `name` for the full inventory. Searches filenames and manifest names by case-insensitive substring. Lists top-level `bin` DLLs, file and assembly versions, culture, public key token, and deployed Web.config runtime binding redirects. `BinStatus` compares each target with all bin manifests. `NotInBin` still allows GAC or other resolution. Check warnings and native or unreadable files. Pass `NextSkip` as `skip` until absent (`take` defaults to 50 per list, max 100). Requires a running plugin even in local log mode. |
 | `sitefinity_get_scheduled_task_status` | **Is something running or hung right now?** Two sections: **RunningNow** (every genuinely running task — name, item name, start time in both UTC and server-local, `RunningForSeconds`, and whether it's a search index rebuild; a row counts as running only when the scheduler's status is `Started`, because Sitefinity leaves `IsRunning` set on failed and pending rows) and **Failed** (task rows marked `Failed`, newest first, with scheduled/executed times and the failure message). Bounded, status-filtered queries — the task store is never enumerated. Completed history lives in the trace log (`sitefinity_search_logs` for `Scheduler: Task executed`) |
 | `sitefinity_list_search_indexes` | **Why is search stale?** Every configured search index under both names — the catalog name a query targets (`docs-index`) and the display name the admin shows (`Docs Index`) — with its backend, whether it exists, document count where obtainable, last-updated time (both UTC and server-local), whether a rebuild is in flight, and `LastReindexStatus` — `failed` here, cross-referenced from the scheduler's own rows, is usually the whole answer |
 | `sitefinity_list_environments` | Show configured environments |
@@ -448,6 +449,7 @@ A Sitefinity administrator can switch off any capability area independently, in 
 | **Where Used** | `sitefinity_where_used` |
 | **Permissions** | `sitefinity_get_permissions` |
 | **Incident** | `sitefinity_investigate_incident` — plus **Allow IIS Logs** / **Allow Event Logs** / **Allow HTTPERR** for its individual sources, and the **IIS Log Path** override |
+| **Assemblies** | `sitefinity_list_assemblies` |
 | **Scheduled Tasks** | `sitefinity_get_scheduled_task_status`, `sitefinity_list_search_indexes` |
 
 Cache clear and recycle need no node of their own — the existing **Allow Write Operations** checkbox already gates them.

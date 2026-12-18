@@ -122,6 +122,7 @@ public sealed class CapabilityGateUnitTests
         Assert.True(roster.WhereUsed);
         Assert.True(roster.Permissions);
         Assert.True(roster.Maintenance);
+        Assert.True(roster.Assemblies);
         Assert.True(roster.Incident.Enabled);
         Assert.True(roster.Incident.AllowIisLogs);
         Assert.True(roster.Incident.AllowEventLogs);
@@ -154,6 +155,7 @@ public sealed class CapabilityGateUnitTests
     [InlineData("sitefinity_get_permissions", "Permissions")]
     [InlineData("sitefinity_investigate_incident", "Incident")]
     [InlineData("sitefinity_recycle_app", "Maintenance")]
+    [InlineData("sitefinity_list_assemblies", "Assemblies")]
     public void GetCapability_MapsRemoteTools(string toolName, string expected)
     {
         Assert.Equal(expected, CapabilityGate.GetCapability(toolName));
@@ -185,6 +187,19 @@ public sealed class CapabilityGateUnitTests
 
         Assert.Equal(
             "This tool is disabled by the Sitefinity administrator (Admin > Advanced > McpSettings > Forms).",
+            message);
+    }
+
+    [Fact]
+    public void CheckTool_DisabledAssemblies_ReturnsFriendlyMessage()
+    {
+        var roster = FeatureRoster.AllEnabled;
+        roster.Assemblies = false;
+
+        var message = CapabilityGate.CheckTool("sitefinity_list_assemblies", roster);
+
+        Assert.Equal(
+            "This tool is disabled by the Sitefinity administrator (Admin > Advanced > McpSettings > Assemblies).",
             message);
     }
 

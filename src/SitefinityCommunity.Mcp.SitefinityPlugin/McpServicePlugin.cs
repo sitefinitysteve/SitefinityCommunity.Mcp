@@ -25,7 +25,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
     public static class McpPluginInfo
     {
         /// <summary>Semantic version of this plugin source drop.</summary>
-        public const string Version = "3.11.0";
+        public const string Version = "3.12.0";
     }
 
     /// <summary>
@@ -46,6 +46,7 @@ namespace SitefinityCommunity.Mcp.SitefinityPlugin
             appHost.RegisterService(typeof(McpPermissionsService));
             appHost.RegisterService(typeof(McpSystemLogService));
             appHost.RegisterService(typeof(McpTasksService));
+            appHost.RegisterService(typeof(McpAssembliesService));
             appHost.RegisterService(typeof(McpMaintenanceService));
         }
     }
